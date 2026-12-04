@@ -1,0 +1,2 @@
+# Imported third-party source; retain upstream formatting exactly.
+vendor/miniaudio-rs/miniaudio-sys/miniaudio/miniaudio.h -whitespace
