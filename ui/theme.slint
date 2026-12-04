@@ -1,0 +1,43 @@
+import { Palette } from "std-widgets.slint";
+
+export enum ThemePreference { system, light, dark }
+
+export global Theme {
+    in-out property <ThemePreference> preference: ThemePreference.system;
+    out property <bool> dark:
+        preference == ThemePreference.dark ? true
+        : preference == ThemePreference.light ? false
+        : Palette.color-scheme == ColorScheme.dark;
+
+    // Surfaces
+    out property <color> bg: dark ? #12141a : #f5f6f8;
+    out property <color> surface: dark ? #191c24 : #ffffff;
+    out property <color> surface-elevated: dark ? #222631 : #eef0f4;
+    out property <color> row-hover: dark ? #242936 : #e9edf3;
+    out property <color> row-selected: dark ? #273248 : #dce7fb;
+    out property <color> row-playing: dark ? #1b312a : #dcf3ea;
+    out property <color> border: dark ? #2b303c : #d8dde6;
+
+    // Text
+    out property <color> text: dark ? #eef1f6 : #171a21;
+    out property <color> text-secondary: dark ? #9aa3b2 : #5d6675;
+    out property <color> text-muted: dark ? #6b7382 : #8a93a2;
+
+    // Accents & Status
+    out property <color> accent: dark ? #5b8cff : #2f66f5;
+    out property <color> accent-hover: dark ? #739eff : #2354d6;
+    out property <color> playing: dark ? #34d399 : #0f9d68;
+    out property <color> warning: dark ? #f59e0b : #d97706;
+    out property <color> warning-bg: dark ? #332512 : #fef3c7;
+    out property <color> danger: dark ? #f87171 : #dc2626;
+    out property <color> danger-bg: dark ? #35191c : #fee2e2;
+
+    // Layout tokens (4px / 8px scale)
+    out property <length> space-xs: 4px;
+    out property <length> space-sm: 8px;
+    out property <length> space-md: 12px;
+    out property <length> space-lg: 16px;
+    out property <length> radius-sm: 6px;
+    out property <length> radius-md: 8px;
+    out property <length> radius-lg: 12px;
+}

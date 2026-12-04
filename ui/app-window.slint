@@ -1,12 +1,951 @@
-export component AppWindow inherits Window {
-    preferred-width: 320px;
-    preferred-height: 200px;
+import {
+    Button,
+    ComboBox,
+    LineEdit,
+    ListView,
+    Slider,
+} from "std-widgets.slint";
+import { Theme, ThemePreference } from "theme.slint";
+export { Theme, ThemePreference }
 
-    Text {
-        width: 100%;
-        height: 100%;
-        text: "Hello World";
-        horizontal-alignment: center;
-        vertical-alignment: center;
+export struct SoundRow {
+    id: string,
+    title: string,
+    duration-text: string,
+    path-text: string,
+    missing: bool,
+    playing: bool,
+    selected: bool,
+}
+
+export enum PlaybackUiStatus {
+    stopped,
+    playing,
+    paused,
+}
+
+export global AppData {
+    in property <[SoundRow]> sounds: [
+        {
+            id: "demo_1",
+            title: "Airhorn Classic",
+            duration-text: "0:02",
+            path-text: "~/Sounds/airhorn.mp3",
+            missing: false,
+            playing: true,
+            selected: true,
+        },
+        {
+            id: "demo_2",
+            title: "Sad Trombone",
+            duration-text: "0:04",
+            path-text: "~/Sounds/sad-trombone.wav",
+            missing: false,
+            playing: false,
+            selected: false,
+        },
+        {
+            id: "demo_3",
+            title: "Dramatic Vine Boom",
+            duration-text: "0:01",
+            path-text: "~/Downloads/vine-boom.ogg",
+            missing: true,
+            playing: false,
+            selected: false,
+        },
+    ];
+    in property <int> total-sound-count: 3;
+    in property <string> selected-sound-id: "demo_1";
+    in-out property <string> search-query: "";
+    in property <[string]> output-devices: ["System Default"];
+    in-out property <int> selected-device-index: 0;
+    in property <PlaybackUiStatus> playback-status: PlaybackUiStatus.stopped;
+    in property <string> active-sound-title: "";
+    in property <int> position-ms: 0;
+    in-out property <float> seek-position-ms: 0;
+    in property <int> duration-ms: 0;
+    in property <string> position-text: "0:00";
+    in property <string> duration-text: "0:00";
+    in-out property <float> master-volume: 0.85;
+    in-out property <float> volume-percent: 85;
+    in property <bool> muted: false;
+    in property <bool> is-drag-hovering: false;
+    in property <string> banner-message: "";
+    in property <bool> banner-is-error: false;
+}
+
+export global Logic {
+    callback add-sounds-clicked();
+    callback search-changed(string);
+    callback select-sound(string);
+    callback play-sound(string);
+    callback toggle-play-pause();
+    callback stop-playback();
+    callback seek-to(int);
+    callback volume-changed(float);
+    callback toggle-mute();
+    callback output-device-selected(int);
+    callback rename-sound(string, string);
+    callback relocate-sound(string);
+    callback remove-sound(string);
+    callback dismiss-banner();
+}
+
+component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <color> icon-color: Theme.text;
+    in property <color> fill-color: transparent;
+    in property <color> hover-color: Theme.surface-elevated;
+    in property <length> icon-size: 16px;
+    in property <bool> enabled: true;
+    in property <string> accessible-label-text: "";
+    out property <bool> has-hover <=> ta.has-hover;
+    callback clicked();
+
+    width: 30px;
+    height: 30px;
+    border-radius: Theme.radius-sm;
+    background: !root.enabled ? transparent
+        : ta.pressed ? root.hover-color.darker(0.1)
+        : ta.has-hover ? root.hover-color
+        : root.fill-color;
+    animate background { duration: 150ms; }
+    accessible-role: button;
+    accessible-label: root.accessible-label-text;
+    accessible-enabled: root.enabled;
+
+    Image {
+        width: root.icon-size;
+        height: root.icon-size;
+        source: root.icon;
+        colorize: root.enabled ? root.icon-color : Theme.text-muted;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component SoundListRow inherits Rectangle {
+    in property <SoundRow> item;
+    in property <bool> is-paused: false;
+    callback select-clicked();
+    callback play-clicked();
+    callback rename-requested();
+    callback relocate-requested();
+    callback remove-requested();
+
+    private property <bool> row-hovered: row-ta.has-hover || play-btn.has-hover || edit-btn.has-hover || remove-btn.has-hover;
+
+    height: 46px;
+    border-radius: Theme.radius-sm;
+    background: item.playing ? Theme.row-playing
+        : item.selected ? Theme.row-selected
+        : root.row-hovered ? Theme.row-hover
+        : transparent;
+    border-width: item.playing || item.selected ? 1px : 0px;
+    border-color: item.playing ? Theme.playing.with-alpha(0.45)
+        : item.selected ? Theme.accent.with-alpha(0.45)
+        : transparent;
+    animate background { duration: 120ms; }
+
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: item.playing ? "Restart Sound" : "Play Sound";
+                enabled: !item.missing;
+                activated => {
+                    root.play-clicked();
+                }
+            }
+
+            if item.missing: MenuItem {
+                title: "Relocate File...";
+                activated => {
+                    root.relocate-requested();
+                }
+            }
+
+            MenuItem {
+                title: "Rename...";
+                activated => {
+                    root.rename-requested();
+                }
+            }
+
+            MenuItem {
+                title: "Remove from Crate";
+                activated => {
+                    root.remove-requested();
+                }
+            }
+        }
+
+        row-ta := TouchArea {
+            clicked => {
+                root.select-clicked();
+            }
+            double-clicked => {
+                if !item.missing {
+                    root.play-clicked();
+                } else {
+                    root.relocate-requested();
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-sm;
+        padding-right: Theme.space-sm;
+        spacing: Theme.space-md;
+
+        // Play / Status button
+        VerticalLayout {
+            alignment: center;
+            play-btn := IconButton {
+                icon: item.playing && !root.is-paused ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+                icon-color: item.missing ? Theme.text-muted
+                    : item.playing ? Theme.playing
+                    : Theme.text;
+                fill-color: item.playing ? Theme.playing.with-alpha(0.16) : Theme.surface-elevated;
+                hover-color: item.playing ? Theme.playing.with-alpha(0.28) : Theme.accent.with-alpha(0.22);
+                enabled: !item.missing;
+                accessible-label-text: "Play " + item.title;
+                clicked => {
+                    root.select-clicked();
+                    root.play-clicked();
+                }
+            }
+        }
+
+        // Title + Path subtitle
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            HorizontalLayout {
+                spacing: Theme.space-sm;
+                alignment: start;
+
+                Text {
+                    text: item.title;
+                    font-size: 0.92rem;
+                    font-weight: item.playing || item.selected ? 600 : 500;
+                    color: item.missing ? Theme.text-secondary
+                        : item.playing ? Theme.playing
+                        : Theme.text;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+
+                if item.missing: Rectangle {
+                    height: 18px;
+                    width: missing-label.preferred-width + 12px;
+                    border-radius: 4px;
+                    background: Theme.warning-bg;
+                    border-width: 1px;
+                    border-color: Theme.warning.with-alpha(0.5);
+
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        spacing: 4px;
+                        alignment: center;
+
+                        Image {
+                            width: 11px;
+                            height: 11px;
+                            source: @image-url("icons/alert.svg");
+                            colorize: Theme.warning;
+                        }
+
+                        missing-label := Text {
+                            text: "Missing";
+                            font-size: 0.72rem;
+                            font-weight: 600;
+                            color: Theme.warning;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: item.path-text;
+                font-size: 0.74rem;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+
+        // Relocate action when missing
+        if item.missing: VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Relocate";
+                clicked => {
+                    root.relocate-requested();
+                }
+            }
+        }
+
+        // Duration column
+        VerticalLayout {
+            alignment: center;
+            min-width: 48px;
+            Text {
+                text: item.duration-text;
+                font-size: 0.85rem;
+                color: Theme.text-secondary;
+                horizontal-alignment: right;
+            }
+        }
+
+        // Row action buttons (visible on hover/selection)
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                opacity: root.row-hovered || item.selected ? 1.0 : 0.35;
+                animate opacity { duration: 120ms; }
+
+                edit-btn := IconButton {
+                    icon: @image-url("icons/edit.svg");
+                    icon-size: 14px;
+                    icon-color: Theme.text-secondary;
+                    accessible-label-text: "Rename " + item.title;
+                    clicked => {
+                        root.rename-requested();
+                    }
+                }
+
+                remove-btn := IconButton {
+                    icon: @image-url("icons/trash.svg");
+                    icon-size: 14px;
+                    icon-color: Theme.text-secondary;
+                    hover-color: Theme.danger-bg;
+                    accessible-label-text: "Remove " + item.title;
+                    clicked => {
+                        root.remove-requested();
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "SoundCrate";
+    min-width: 720px;
+    min-height: 480px;
+    preferred-width: 960px;
+    preferred-height: 620px;
+    background: Theme.bg;
+
+    out property <bool> is-seeking: false;
+
+    private property <bool> rename-open: false;
+    private property <string> rename-target-id: "";
+    private property <string> rename-draft: "";
+
+    function open-rename-dialog(id: string, current-title: string) {
+        root.rename-target-id = id;
+        root.rename-draft = current-title;
+        root.rename-open = true;
+    }
+
+    function commit-rename() {
+        if root.rename-draft != "" {
+            Logic.rename-sound(root.rename-target-id, root.rename-draft);
+        }
+        root.rename-open = false;
+    }
+
+    main-focus := FocusScope {
+        key-pressed(event) => {
+            if root.rename-open {
+                if event.text == Key.Escape {
+                    root.rename-open = false;
+                    return accept;
+                }
+                return reject;
+            }
+            if event.text == Key.Space {
+                Logic.toggle-play-pause();
+                return accept;
+            }
+            if event.text == Key.Escape {
+                Logic.stop-playback();
+                return accept;
+            }
+            if event.text == Key.Delete && AppData.selected-sound-id != "" {
+                Logic.remove-sound(AppData.selected-sound-id);
+                return accept;
+            }
+            if event.text == Key.Return && AppData.selected-sound-id != "" {
+                Logic.play-sound(AppData.selected-sound-id);
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // Top Toolbar
+            Rectangle {
+                height: 60px;
+                background: Theme.surface;
+
+                HorizontalLayout {
+                    padding-left: Theme.space-lg;
+                    padding-right: Theme.space-lg;
+                    spacing: Theme.space-md;
+
+                    // Brand + Sound count
+                    HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        alignment: start;
+
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: Theme.radius-sm;
+                                background: Theme.accent.with-alpha(0.16);
+                                Image {
+                                    width: 18px;
+                                    height: 18px;
+                                    source: @image-url("icons/crate.svg");
+                                    colorize: Theme.accent;
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                text: "SoundCrate";
+                                font-size: 1.05rem;
+                                font-weight: 700;
+                                color: Theme.text;
+                            }
+                            Text {
+                                text: "\{AppData.total-sound-count} \{AppData.total-sound-count == 1 ? "sound" : "sounds"}";
+                                font-size: 0.72rem;
+                                color: Theme.text-secondary;
+                            }
+                        }
+                    }
+
+                    // Search box
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        min-width: 180px;
+                        search-input := LineEdit {
+                            text <=> AppData.search-query;
+                            placeholder-text: "Search sounds...";
+                            edited(val) => {
+                                Logic.search-changed(val);
+                            }
+                        }
+                    }
+
+                    // Output Device selector
+                    VerticalLayout {
+                        alignment: center;
+                        width: 220px;
+                        ComboBox {
+                            model: AppData.output-devices;
+                            current-index <=> AppData.selected-device-index;
+                            selected(_val) => {
+                                Logic.output-device-selected(self.current-index);
+                            }
+                        }
+                    }
+
+                    // Add Sounds button
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: "+ Add Sounds";
+                            primary: true;
+                            clicked => {
+                                Logic.add-sounds-clicked();
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Top divider
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+
+            // Status / Error Banner
+            if AppData.banner-message != "": Rectangle {
+                height: 36px;
+                background: AppData.banner-is-error ? Theme.danger-bg : Theme.warning-bg;
+
+                HorizontalLayout {
+                    padding-left: Theme.space-lg;
+                    padding-right: Theme.space-lg;
+                    spacing: Theme.space-sm;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            width: 15px;
+                            height: 15px;
+                            source: @image-url("icons/alert.svg");
+                            colorize: AppData.banner-is-error ? Theme.danger : Theme.warning;
+                        }
+                    }
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: AppData.banner-message;
+                        font-size: 0.84rem;
+                        color: AppData.banner-is-error ? Theme.danger : Theme.warning;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Dismiss";
+                            clicked => {
+                                Logic.dismiss-banner();
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Main Sound List Area
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.bg;
+
+                if AppData.total-sound-count == 0: VerticalLayout {
+                    alignment: center;
+                    spacing: Theme.space-md;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 56px;
+                            height: 56px;
+                            border-radius: Theme.radius-lg;
+                            background: Theme.surface-elevated;
+                            Image {
+                                width: 28px;
+                                height: 28px;
+                                source: @image-url("icons/crate.svg");
+                                colorize: Theme.accent;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Your Crate is empty";
+                        font-size: 1.15rem;
+                        font-weight: 600;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                    }
+
+                    Text {
+                        text: "Add WAV, MP3, OGG, FLAC, or M4A clips, or drag and drop audio files here.";
+                        font-size: 0.88rem;
+                        color: Theme.text-secondary;
+                        horizontal-alignment: center;
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Add Audio Files";
+                            primary: true;
+                            clicked => {
+                                Logic.add-sounds-clicked();
+                            }
+                        }
+                    }
+                }
+
+                if AppData.total-sound-count > 0 && AppData.sounds.length == 0: VerticalLayout {
+                    alignment: center;
+                    spacing: Theme.space-sm;
+
+                    Text {
+                        text: "No sounds match \"\{AppData.search-query}\"";
+                        font-size: 1rem;
+                        font-weight: 600;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Clear Search";
+                            clicked => {
+                                AppData.search-query = "";
+                                Logic.search-changed("");
+                            }
+                        }
+                    }
+                }
+
+                if AppData.sounds.length > 0: VerticalLayout {
+                    padding-left: Theme.space-md;
+                    padding-right: Theme.space-md;
+                    padding-top: Theme.space-sm;
+                    padding-bottom: Theme.space-sm;
+                    spacing: Theme.space-xs;
+
+                    // Column header
+                    HorizontalLayout {
+                        height: 26px;
+                        padding-left: Theme.space-sm;
+                        padding-right: Theme.space-sm;
+                        spacing: Theme.space-md;
+
+                        Rectangle { width: 30px; }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "SOUND";
+                            font-size: 0.72rem;
+                            font-weight: 600;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            min-width: 48px;
+                            text: "LENGTH";
+                            font-size: 0.72rem;
+                            font-weight: 600;
+                            color: Theme.text-muted;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+
+                        Rectangle { width: 64px; }
+                    }
+
+                    sound-list := ListView {
+                        vertical-stretch: 1;
+                        for sound[idx] in AppData.sounds: SoundListRow {
+                            item: sound;
+                            is-paused: AppData.playback-status == PlaybackUiStatus.paused;
+                            select-clicked => {
+                                main-focus.focus();
+                                Logic.select-sound(sound.id);
+                            }
+                            play-clicked => {
+                                main-focus.focus();
+                                Logic.play-sound(sound.id);
+                            }
+                            rename-requested => {
+                                root.open-rename-dialog(sound.id, sound.title);
+                            }
+                            relocate-requested => {
+                                Logic.relocate-sound(sound.id);
+                            }
+                            remove-requested => {
+                                Logic.remove-sound(sound.id);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom divider
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+
+            // Bottom Transport Bar
+            Rectangle {
+                height: 70px;
+                background: Theme.surface;
+
+                HorizontalLayout {
+                    padding-left: Theme.space-lg;
+                    padding-right: Theme.space-lg;
+                    spacing: Theme.space-lg;
+
+                    // Transport Controls + Now Playing
+                    HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        min-width: 220px;
+                        max-width: 280px;
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                width: 34px;
+                                height: 34px;
+                                icon: AppData.playback-status == PlaybackUiStatus.playing
+                                    ? @image-url("icons/pause.svg")
+                                    : @image-url("icons/play.svg");
+                                icon-color: AppData.playback-status == PlaybackUiStatus.stopped
+                                    ? Theme.text-muted
+                                    : Theme.text;
+                                fill-color: Theme.surface-elevated;
+                                enabled: AppData.playback-status != PlaybackUiStatus.stopped;
+                                accessible-label-text: AppData.playback-status == PlaybackUiStatus.playing ? "Pause" : "Resume";
+                                clicked => {
+                                    Logic.toggle-play-pause();
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                width: 34px;
+                                height: 34px;
+                                icon: @image-url("icons/stop.svg");
+                                icon-color: AppData.playback-status == PlaybackUiStatus.stopped
+                                    ? Theme.text-muted
+                                    : Theme.text;
+                                fill-color: Theme.surface-elevated;
+                                enabled: AppData.playback-status != PlaybackUiStatus.stopped;
+                                accessible-label-text: "Stop";
+                                clicked => {
+                                    Logic.stop-playback();
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+
+                            Text {
+                                text: AppData.playback-status == PlaybackUiStatus.stopped
+                                    ? "Ready"
+                                    : AppData.active-sound-title;
+                                font-size: 0.88rem;
+                                font-weight: 600;
+                                color: AppData.playback-status == PlaybackUiStatus.playing
+                                    ? Theme.playing
+                                    : Theme.text;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: AppData.playback-status == PlaybackUiStatus.playing ? "Playing locally"
+                                    : AppData.playback-status == PlaybackUiStatus.paused ? "Paused"
+                                    : "Double-click a sound to play";
+                                font-size: 0.72rem;
+                                color: Theme.text-muted;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // Seek bar + timestamps
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: Theme.space-sm;
+
+                        Text {
+                            min-width: 38px;
+                            text: AppData.position-text;
+                            font-size: 0.78rem;
+                            color: Theme.text-secondary;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            seek-slider := Slider {
+                                minimum: 0;
+                                maximum: max(1, AppData.duration-ms);
+                                value <=> AppData.seek-position-ms;
+                                enabled: AppData.playback-status != PlaybackUiStatus.stopped && AppData.duration-ms > 0;
+                                changed(_val) => {
+                                    root.is-seeking = true;
+                                }
+                                released(val) => {
+                                    root.is-seeking = false;
+                                    Logic.seek-to(round(val));
+                                }
+                            }
+                        }
+
+                        Text {
+                            min-width: 38px;
+                            text: AppData.duration-text;
+                            font-size: 0.78rem;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Master Volume
+                    HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        width: 170px;
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                icon: AppData.muted || AppData.master-volume <= 0.001
+                                    ? @image-url("icons/volume-mute.svg")
+                                    : @image-url("icons/volume.svg");
+                                icon-color: AppData.muted ? Theme.warning : Theme.text-secondary;
+                                accessible-label-text: AppData.muted ? "Unmute" : "Mute";
+                                clicked => {
+                                    Logic.toggle-mute();
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            volume-slider := Slider {
+                                minimum: 0;
+                                maximum: 100;
+                                value <=> AppData.volume-percent;
+                                changed(val) => {
+                                    Logic.volume-changed(val / 100.0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Drag-and-drop visual overlay
+    if AppData.is-drag-hovering: Rectangle {
+        background: Theme.bg.with-alpha(0.84);
+        border-width: 2px;
+        border-color: Theme.accent;
+
+        VerticalLayout {
+            alignment: center;
+            spacing: Theme.space-sm;
+
+            HorizontalLayout {
+                alignment: center;
+                Image {
+                    width: 40px;
+                    height: 40px;
+                    source: @image-url("icons/plus.svg");
+                    colorize: Theme.accent;
+                }
+            }
+
+            Text {
+                text: "Drop audio files to add to your Crate";
+                font-size: 1.15rem;
+                font-weight: 600;
+                color: Theme.text;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    // Rename modal overlay
+    if root.rename-open: FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.rename-open = false;
+                main-focus.focus();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            background: #00000080;
+
+            TouchArea {
+                clicked => {
+                    root.rename-open = false;
+                    main-focus.focus();
+                }
+            }
+
+            Rectangle {
+                width: 380px;
+                height: rename-dialog-layout.preferred-height;
+                border-radius: Theme.radius-md;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                TouchArea { }
+
+                rename-dialog-layout := VerticalLayout {
+                    padding: Theme.space-lg;
+                    spacing: Theme.space-md;
+
+                    Text {
+                        text: "Rename Sound";
+                        font-size: 1rem;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+
+                    rename-input := LineEdit {
+                        text <=> root.rename-draft;
+                        placeholder-text: "Enter sound title...";
+                        init => {
+                            self.focus();
+                        }
+                        accepted => {
+                            root.commit-rename();
+                            main-focus.focus();
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: Theme.space-sm;
+
+                        Button {
+                            text: "Cancel";
+                            clicked => {
+                                root.rename-open = false;
+                                main-focus.focus();
+                            }
+                        }
+
+                        Button {
+                            text: "Save";
+                            primary: true;
+                            clicked => {
+                                root.commit-rename();
+                                main-focus.focus();
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
