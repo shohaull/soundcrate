@@ -1,6 +1,6 @@
 # Agent Instructions
 
-This project uses [Slint](https://slint.dev) for its user interface.
+This project uses [egui](https://egui.rs) (through `eframe`) for its user interface.
 Development happens inside WSL (Windows Subsystem for Linux).
 Where this file and the code disagree, trust the code, and update this file.
 
@@ -13,11 +13,11 @@ cargo run
 
 ## Working on the UI
 
-- Check `.slint` changes without a full build with `slint-viewer --check .`.
-- Look at a render before you call UI work done:
-  use the plugin's preview, or a screenshot of the live-preview application.
-- When the UI changes visibly, update the screenshots in `README.md`.
-- Format changed `.slint` files with `slint-lsp format -i <file>`.
+- `cargo run` is the live preview; the window is the app.
+- Look at a render before you call UI work done: run the app and take a screenshot, or run the
+  headless UI tests in `src/ui/mod.rs` which drive the real layout.
+- When the UI changes visibly, update the screenshots in `README.md` if it has any.
+- Run `cargo fmt --all` before committing.
 
 ## Agent skills
 
