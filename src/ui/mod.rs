@@ -395,30 +395,84 @@ impl SoundCrateApp {
                     .inner_margin(Margin::symmetric(20, 0)),
             )
             .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.label(
-                        RichText::new("SoundCrate")
-                            .font(theme::semibold(theme::TEXT_XL))
-                            .color(theme::FOREGROUND),
-                    );
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(self.library.total().to_string())
-                            .font(theme::mono(theme::TEXT_XS))
-                            .color(theme::MUTED_FOREGROUND),
-                    );
-                    ui.add_space(12.0);
+                let full = ui.max_rect();
+                let control = Rect::from_min_size(
+                    Pos2::new(full.left(), full.center().y - theme::CONTROL_HEIGHT * 0.5),
+                    Vec2::new(full.width(), theme::CONTROL_HEIGHT),
+                );
 
-                    let reserved = 200.0 + 104.0 + 28.0;
-                    let search_width = (ui.available_width() - reserved).max(140.0);
-                    search_field(ui, &mut self.search, search_width);
-                    ui.add_space(4.0);
-                    self.device_dropdown(ui, actions);
-                    ui.add_space(4.0);
-                    if widgets::button(ui, "Add sounds", ButtonKind::Primary, true).clicked() {
-                        actions.add_files = true;
-                    }
-                });
+                // Place every control on an exact rect. Chained layouts inside a
+                // `horizontal` cannot guarantee a shared baseline or a flush right edge.
+                let add_width = ui
+                    .painter()
+                    .layout_no_wrap("Add sounds".to_owned(), theme::body(), Color32::WHITE)
+                    .size()
+                    .x
+                    + 24.0;
+                let add_left = control.right() - add_width;
+                let device_width = 198.0;
+                let device_left = add_left - 8.0 - device_width;
+                let search_left = control.left() + 150.0;
+                let search_right = device_left - 8.0;
+
+                // Paint the wordmark and count directly: an inline layout would add its
+                // own item spacing and push the count underneath the search field.
+                let title_font = theme::semibold(theme::TEXT_XL);
+                let title_width = ui
+                    .painter()
+                    .layout_no_wrap(
+                        "SoundCrate".to_owned(),
+                        title_font.clone(),
+                        theme::FOREGROUND,
+                    )
+                    .size()
+                    .x;
+                ui.painter().text(
+                    Pos2::new(control.left(), control.center().y),
+                    Align2::LEFT_CENTER,
+                    "SoundCrate",
+                    title_font,
+                    theme::FOREGROUND,
+                );
+                let count_x = control.left() + title_width + 10.0;
+                ui.painter().text(
+                    Pos2::new(count_x, control.center().y),
+                    Align2::LEFT_CENTER,
+                    self.library.total().to_string(),
+                    theme::mono(theme::TEXT_XS),
+                    theme::MUTED_FOREGROUND,
+                );
+
+                Self::place(
+                    ui,
+                    Rect::from_min_max(
+                        Pos2::new(search_left, control.top()),
+                        Pos2::new(search_right, control.bottom()),
+                    ),
+                    |ui| search_field(ui, &mut self.search, search_right - search_left),
+                );
+
+                Self::place(
+                    ui,
+                    Rect::from_min_max(
+                        Pos2::new(device_left, control.top()),
+                        Pos2::new(device_left + device_width, control.bottom()),
+                    ),
+                    |ui| self.device_dropdown(ui, actions),
+                );
+
+                Self::place(
+                    ui,
+                    Rect::from_min_max(
+                        Pos2::new(add_left, control.top()),
+                        Pos2::new(control.right(), control.bottom()),
+                    ),
+                    |ui| {
+                        if widgets::button(ui, "Add sounds", ButtonKind::Primary, true).clicked() {
+                            actions.add_files = true;
+                        }
+                    },
+                );
             })
             .response
             .rect;
@@ -442,7 +496,8 @@ impl SoundCrateApp {
 
         let mut chosen = self.device_index;
         egui::ComboBox::from_id_salt("output-device")
-            .width(200.0)
+            .width(198.0)
+            .truncate()
             .selected_text(current)
             .show_ui(ui, |ui| {
                 for (index, label) in labels.iter().enumerate() {
@@ -506,135 +561,204 @@ impl SoundCrateApp {
                     .inner_margin(Margin::symmetric(20, 0)),
             )
             .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    if widgets::icon_button(
-                        ui,
-                        Icon::Play,
-                        self.status == PlaybackStatus::Playing,
-                        self.status != PlaybackStatus::Playing,
-                        "Play",
-                    )
-                    .clicked()
-                    {
-                        actions.toggle_play_pause = true;
-                    }
-                    if widgets::icon_button(
-                        ui,
-                        Icon::Pause,
-                        self.status == PlaybackStatus::Paused,
-                        self.status == PlaybackStatus::Playing,
-                        "Pause",
-                    )
-                    .clicked()
-                    {
-                        actions.toggle_play_pause = true;
-                    }
-                    if widgets::icon_button(
-                        ui,
-                        Icon::Stop,
-                        false,
-                        self.status != PlaybackStatus::Stopped,
-                        "Stop",
-                    )
-                    .clicked()
-                    {
-                        actions.stop = true;
-                    }
-                    ui.add_space(8.0);
+                let full = ui.max_rect();
+                let mid = full.center().y;
+                let top = mid - theme::CONTROL_HEIGHT * 0.5;
 
-                    // Volume controls hug the right edge, and the title/seek block takes
-                    // whatever is left between them and the transport buttons.
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let shown = if self.muted {
-                            0.0
-                        } else {
-                            self.library.krate.settings.master_volume * 100.0
-                        };
-                        let (_, state) = widgets::slider(ui, shown, 0.0..=100.0, 110.0, true);
-                        if let Some(value) = state.changed {
-                            actions.volume = Some(value / 100.0);
-                        }
-                        ui.add_space(8.0);
-                        if widgets::icon_button(
+                // Transport buttons on the left, one 4px gap apart.
+                let mut left = full.left();
+                let play = Self::place(
+                    ui,
+                    Rect::from_min_size(Pos2::new(left, top), Vec2::splat(theme::CONTROL_HEIGHT)),
+                    |ui| {
+                        widgets::icon_button(
                             ui,
-                            if self.muted {
-                                Icon::VolumeMute
-                            } else {
-                                Icon::Volume
-                            },
-                            self.muted,
-                            true,
-                            if self.muted { "Unmute" } else { "Mute" },
+                            Icon::Play,
+                            self.status == PlaybackStatus::Playing,
+                            self.status != PlaybackStatus::Playing,
+                            "Play",
                         )
-                        .clicked()
-                        {
-                            actions.toggle_mute = true;
-                        }
-                        ui.add_space(8.0);
+                    },
+                );
+                if play.clicked() {
+                    actions.toggle_play_pause = true;
+                }
+                left += theme::CONTROL_HEIGHT + 4.0;
 
-                        let width = ui.available_width();
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(width, 44.0),
-                            Layout::top_down(Align::Min),
-                            |ui| {
-                                let title = self
-                                    .active_id
-                                    .as_ref()
-                                    .and_then(|id| self.library.find(id))
-                                    .map(|s| s.title.clone())
-                                    .unwrap_or_default();
-                                ui.add(
-                                    Label::new(
-                                        RichText::new(if title.is_empty() {
-                                            "Nothing playing".to_owned()
-                                        } else {
-                                            title
-                                        })
-                                        .font(theme::semibold(theme::TEXT_BASE))
-                                        .color(
-                                            if self.active_id.is_some() {
-                                                theme::FOREGROUND
-                                            } else {
-                                                theme::MUTED_FOREGROUND
-                                            },
-                                        ),
-                                    )
-                                    .truncate(),
-                                );
+                let pause = Self::place(
+                    ui,
+                    Rect::from_min_size(Pos2::new(left, top), Vec2::splat(theme::CONTROL_HEIGHT)),
+                    |ui| {
+                        widgets::icon_button(
+                            ui,
+                            Icon::Pause,
+                            self.status == PlaybackStatus::Paused,
+                            self.status == PlaybackStatus::Playing,
+                            "Pause",
+                        )
+                    },
+                );
+                if pause.clicked() {
+                    actions.toggle_play_pause = true;
+                }
+                left += theme::CONTROL_HEIGHT + 4.0;
 
-                                ui.horizontal_centered(|ui| {
-                                    ui.label(
-                                        RichText::new(format_duration_ms(self.position_ms))
-                                            .font(theme::mono(theme::TEXT_XS))
-                                            .color(theme::MUTED_FOREGROUND),
-                                    );
-                                    let slider_width = (ui.available_width() - 84.0).max(80.0);
-                                    let max = (self.duration_ms as f32).max(1.0);
-                                    let (_, state) = widgets::slider(
-                                        ui,
-                                        self.position_ms as f32,
-                                        0.0..=max,
-                                        slider_width,
-                                        self.status != PlaybackStatus::Stopped,
-                                    );
-                                    if let Some(value) = state.changed {
-                                        actions.seek = Some(value.round() as u64);
-                                    }
-                                    if state.dragging {
-                                        actions.seeking = Some(true);
-                                    } else if self.is_seeking {
-                                        actions.seeking = Some(false);
-                                    }
-                                    ui.label(
-                                        RichText::new(format_duration_ms(self.duration_ms))
-                                            .font(theme::mono(theme::TEXT_XS))
-                                            .color(theme::MUTED_FOREGROUND),
-                                    );
-                                });
-                            },
-                        );
-                    });
+                let stop = Self::place(
+                    ui,
+                    Rect::from_min_size(Pos2::new(left, top), Vec2::splat(theme::CONTROL_HEIGHT)),
+                    |ui| {
+                        widgets::icon_button(
+                            ui,
+                            Icon::Stop,
+                            false,
+                            self.status != PlaybackStatus::Stopped,
+                            "Stop",
+                        )
+                    },
+                );
+                if stop.clicked() {
+                    actions.stop = true;
+                }
+
+                // Volume group hugs the right margin: mute button, then the slider.
+                let volume_width = 110.0;
+                let volume_rect = Rect::from_min_size(
+                    Pos2::new(full.right() - volume_width, top),
+                    Vec2::new(volume_width, theme::CONTROL_HEIGHT),
+                );
+                let mute_rect = Rect::from_min_size(
+                    Pos2::new(volume_rect.left() - 8.0 - theme::CONTROL_HEIGHT, top),
+                    Vec2::splat(theme::CONTROL_HEIGHT),
+                );
+
+                let (_, state) = Self::place(ui, volume_rect, |ui| {
+                    let shown = if self.muted {
+                        0.0
+                    } else {
+                        self.library.krate.settings.master_volume * 100.0
+                    };
+                    widgets::slider(ui, shown, 0.0..=100.0, volume_width, true)
                 });
+                if let Some(value) = state.changed {
+                    actions.volume = Some(value / 100.0);
+                }
+
+                if Self::place(ui, mute_rect, |ui| {
+                    widgets::icon_button(
+                        ui,
+                        if self.muted {
+                            Icon::VolumeMute
+                        } else {
+                            Icon::Volume
+                        },
+                        self.muted,
+                        true,
+                        if self.muted { "Unmute" } else { "Mute" },
+                    )
+                })
+                .clicked()
+                {
+                    actions.toggle_mute = true;
+                }
+
+                // Title over the seek bar, filling the room between the buttons and volume.
+                let controls_left = full.left() + 3.0 * (theme::CONTROL_HEIGHT + 4.0) + 8.0;
+                let controls_right = mute_rect.left() - 16.0;
+                let title_height = 18.0;
+                // The seek row is only 20px tall visually; its 32px hit area is centred on
+                // that row, so the block stays centred as a whole.
+                let seek_row_height = 20.0;
+                let block_top = mid - (title_height + 2.0 + seek_row_height) * 0.5;
+
+                Self::place(
+                    ui,
+                    Rect::from_min_size(
+                        Pos2::new(controls_left, block_top),
+                        Vec2::new(controls_right - controls_left, title_height),
+                    ),
+                    |ui| {
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            let title = self
+                                .active_id
+                                .as_ref()
+                                .and_then(|id| self.library.find(id))
+                                .map(|s| s.title.clone())
+                                .unwrap_or_default();
+                            ui.add(
+                                Label::new(
+                                    RichText::new(if title.is_empty() {
+                                        "Nothing playing".to_owned()
+                                    } else {
+                                        title
+                                    })
+                                    .font(theme::semibold(theme::TEXT_BASE))
+                                    .color(
+                                        if self.active_id.is_some() {
+                                            theme::FOREGROUND
+                                        } else {
+                                            theme::MUTED_FOREGROUND
+                                        },
+                                    ),
+                                )
+                                .truncate(),
+                            );
+                        });
+                    },
+                );
+
+                let seek_center = block_top + title_height + 2.0 + seek_row_height * 0.5;
+                let mono = theme::mono(theme::TEXT_XS);
+                let position = format_duration_ms(self.position_ms);
+                let duration = format_duration_ms(self.duration_ms);
+                let painter = ui.painter().clone();
+                let position_width = painter
+                    .layout_no_wrap(position.clone(), mono.clone(), Color32::WHITE)
+                    .size()
+                    .x;
+                let duration_width = painter
+                    .layout_no_wrap(duration.clone(), mono.clone(), Color32::WHITE)
+                    .size()
+                    .x;
+                painter.text(
+                    Pos2::new(controls_left, seek_center),
+                    Align2::LEFT_CENTER,
+                    position,
+                    mono.clone(),
+                    theme::MUTED_FOREGROUND,
+                );
+                painter.text(
+                    Pos2::new(controls_right, seek_center),
+                    Align2::RIGHT_CENTER,
+                    duration,
+                    mono,
+                    theme::MUTED_FOREGROUND,
+                );
+
+                let seek_left = controls_left + position_width + 12.0;
+                let seek_right = controls_right - duration_width - 12.0;
+                let seek_width = (seek_right - seek_left).max(80.0);
+                let seek_rect = Rect::from_center_size(
+                    Pos2::new((seek_left + seek_right) * 0.5, seek_center),
+                    Vec2::new(seek_width, theme::CONTROL_HEIGHT),
+                );
+                let (_, state) = Self::place(ui, seek_rect, |ui| {
+                    let max = (self.duration_ms as f32).max(1.0);
+                    widgets::slider(
+                        ui,
+                        self.position_ms as f32,
+                        0.0..=max,
+                        seek_width,
+                        self.status != PlaybackStatus::Stopped,
+                    )
+                });
+                if let Some(value) = state.changed {
+                    actions.seek = Some(value.round() as u64);
+                }
+                if state.dragging {
+                    actions.seeking = Some(true);
+                } else if self.is_seeking {
+                    actions.seeking = Some(false);
+                }
             })
             .response
             .rect;
@@ -850,6 +974,11 @@ impl SoundCrateApp {
         );
     }
 
+    /// Runs `add` with its layout constrained to `rect`.
+    fn place<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
+        ui.scope_builder(UiBuilder::new().max_rect(rect), add).inner
+    }
+
     fn hairline(ui: &Ui, rect: Rect, at_bottom: bool) {
         let y = if at_bottom {
             rect.bottom() - 0.5
@@ -942,6 +1071,7 @@ fn search_field(ui: &mut Ui, text: &mut String, width: f32) {
                 TextEdit::singleline(text)
                     .frame(Frame::NONE)
                     .margin(Margin::ZERO)
+                    .align(Align2::LEFT_CENTER)
                     .hint_text("Search sounds")
                     .font(theme::body())
                     .text_color(theme::FOREGROUND)

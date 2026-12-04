@@ -376,24 +376,15 @@ pub fn sound_row(ui: &mut Ui, row: &SoundRow<'_>) -> Response {
             );
         }
 
-        let left = rect.left() + 16.0;
-        let right = rect.right() - 16.0;
+        let left = rect.left() + 20.0;
+        let right = rect.right() - 20.0;
 
-        // Duration, right-aligned, sits on the title baseline.
         let duration_font = theme::mono(theme::TEXT_XS);
         let duration_color = if row.missing {
             theme::DESTRUCTIVE
         } else {
             theme::MUTED_FOREGROUND
         };
-        painter.text(
-            Pos2::new(right, rect.top() + 18.0),
-            Align2::RIGHT_CENTER,
-            row.duration,
-            duration_font,
-            duration_color,
-        );
-
         let duration_width = painter
             .layout_no_wrap(
                 row.duration.to_owned(),
@@ -414,21 +405,34 @@ pub fn sound_row(ui: &mut Ui, row: &SoundRow<'_>) -> Response {
         } else {
             theme::FOREGROUND
         };
-        painter.galley(
-            Pos2::new(left, rect.top() + 18.0 - theme::TEXT_BASE * 0.62),
-            elided(ui, row.title, title_font, title_color, title_width),
-            title_color,
+        let title_galley = elided(ui, row.title, title_font, title_color, title_width);
+        let path_galley = elided(
+            ui,
+            row.path,
+            theme::mono(theme::TEXT_XS),
+            theme::MUTED_FOREGROUND,
+            right - left,
         );
 
+        // Center the two text boxes as a block, with a 2px gap like the design.
+        let title_height = title_galley.size().y;
+        let block_height = title_height + 2.0 + path_galley.size().y;
+        // Galley boxes include leading, which sits heavier below the ink; lift the block
+        // slightly so the two lines look centred rather than sitting low.
+        let block_top = rect.center().y - block_height * 0.5 - 3.0;
+        // Duration shares the title's line, so the right column aligns with the first
+        // line instead of floating between the title and the path.
+        painter.text(
+            Pos2::new(right, block_top + 4.0),
+            Align2::RIGHT_TOP,
+            row.duration,
+            duration_font,
+            duration_color,
+        );
+        painter.galley(Pos2::new(left, block_top), title_galley, title_color);
         painter.galley(
-            Pos2::new(left, rect.top() + 34.0),
-            elided(
-                ui,
-                row.path,
-                theme::mono(theme::TEXT_XS),
-                theme::MUTED_FOREGROUND,
-                right - left,
-            ),
+            Pos2::new(left, block_top + title_height + 2.0),
+            path_galley,
             theme::MUTED_FOREGROUND,
         );
 

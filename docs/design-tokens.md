@@ -108,8 +108,7 @@ Control heights follow the site: `control-xs` 24px, `control-sm` 28px, `control-
   slider with its 8px square knob, and the 52px sound rows. That keeps geometry on the token grid
   instead of egui's slightly different defaults.
 - **Fixed-height text fields need an exact rect.** `TextEdit` sizes itself from its galley, so the
-  search field and the rename input are placed into a pre-allocated rect with
-  `UiBuilder::max_rect` / `Ui::put`.
+  search field is placed into a pre-allocated rect with `UiBuilder::max_rect`.
 - **Long text is elided with `TextWrapping { max_rows: 1, overflow_character: Some('…') }`**
   rather than clipped, so titles and paths end cleanly.
 

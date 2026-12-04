@@ -47,26 +47,26 @@ pub const CONTROL_HEIGHT: f32 = 32.0;
 pub const ROW_HEIGHT: f32 = 52.0;
 
 // ── Type ──────────────────────────────────────────────────────────────────────
-pub const TEXT_XS: f32 = 11.0;
-pub const TEXT_BASE: f32 = 13.0;
-pub const TEXT_LG: f32 = 15.0;
-pub const TEXT_XL: f32 = 18.0;
+pub const TEXT_XS: f32 = 12.0;
+pub const TEXT_BASE: f32 = 15.0;
+pub const TEXT_LG: f32 = 16.0;
+pub const TEXT_XL: f32 = 20.0;
 
 const SANS_REGULAR: &str = "Satoshi";
 const SANS_SEMIBOLD: &str = "Satoshi Semibold";
 const MONO: &str = "Commit Mono";
 
-/// `13px` Satoshi — the body font.
+/// `15px` Satoshi — the body font.
 pub fn body() -> FontId {
     FontId::new(TEXT_BASE, FontFamily::Name(Arc::from(SANS_REGULAR)))
 }
 
-/// `13px` Satoshi 600 — used for titles and the selected/playing row.
+/// Satoshi 600 — used for headings and the selected/playing row.
 pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(Arc::from(SANS_SEMIBOLD)))
 }
 
-/// `11px` Commit Mono — durations and file paths.
+/// Commit Mono — durations and file paths.
 pub fn mono(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(Arc::from(MONO)))
 }
