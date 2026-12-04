@@ -26,11 +26,13 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Install Linux UI build dependencies
+      - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
+          # Slint/winit windowing + ALSA headers required by cpal's Linux backend.
           sudo apt-get install --yes \
+            libasound2-dev \
             libegl1-mesa-dev libfontconfig1-dev libwayland-dev \
             libx11-xcb-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev
       - name: Check formatting

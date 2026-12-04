@@ -6,10 +6,28 @@ your audio files where they are and stores its Crate metadata locally.
 [![CI](https://github.com/shohaull/soundcrate/actions/workflows/ci.yml/badge.svg)](https://github.com/shohaull/soundcrate/actions/workflows/ci.yml)
 ## Build and run
 
+SoundCrate needs a system audio output stack. On Linux that means the ALSA development headers so
+`cpal` can build its backend:
+
+```sh
+# Debian/Ubuntu
+sudo apt install libasound2-dev
+# Fedora
+sudo dnf install alsa-lib-devel
+# Arch
+sudo pacman -S alsa-lib
+```
+
+Then:
+
 ```sh
 cargo build
 cargo run
 ```
+
+Playback uses [`cpal`](https://github.com/RustAudio/cpal) for device access and
+[`symphonia`](https://github.com/pdeljanov/symphonia) for decoding, so no external FFmpeg install is
+required.
 
 ## Continuous integration and releases
 

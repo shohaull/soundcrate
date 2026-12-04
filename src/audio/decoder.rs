@@ -15,7 +15,14 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::Time;
 use thiserror::Error;
 
+use super::resampler::StereoResampler;
+
+/// Sample rate of all sampled clips and streamed PCM produced by this module.
+///
+/// The **Monitor** output device is opened at this rate when the host supports it; otherwise the
+/// engine resamples on the fly with the same algorithm used here.
 pub const TARGET_SAMPLE_RATE: u32 = 48_000;
+/// Channel count of all sampled clips and streamed PCM produced by this module.
 pub const TARGET_CHANNELS: usize = 2;
 
 const CACHE_MAX_DURATION_MS: u64 = 15_000;
@@ -286,7 +293,7 @@ fn decode_entire_track(
 ) -> Result<DecodeAllResult, AudioDecodeError> {
     let mut scratch: Vec<f32> = Vec::new();
     let mut output: Vec<f32> = Vec::new();
-    let mut resampler = StereoResampler::new();
+    let mut resampler = StereoResampler::new(TARGET_SAMPLE_RATE, TARGET_CHANNELS);
 
     loop {
         let packet = match opened.format.next_packet() {
@@ -311,7 +318,7 @@ fn decode_entire_track(
                 let src_rate = spec.rate();
                 let src_channels = spec.channels().count().max(1);
                 audio_buf.copy_to_vec_interleaved(&mut scratch);
-                resampler.push_interleaved(&scratch, src_channels, src_rate, &mut output);
+                resampler.push_stereo(&scratch, src_channels, src_rate, &mut output);
 
                 if output.len() / TARGET_CHANNELS > max_frames {
                     return Ok(DecodeAllResult::ExceededFrameLimit);
@@ -424,7 +431,7 @@ impl StreamingHandle {
     fn run_feeder(self: Arc<Self>, mut opened: OpenedTrack) {
         let mut scratch: Vec<f32> = Vec::new();
         let mut resampled: Vec<f32> = Vec::new();
-        let mut resampler = StereoResampler::new();
+        let mut resampler = StereoResampler::new(TARGET_SAMPLE_RATE, TARGET_CHANNELS);
 
         while !self.stop_flag.load(Ordering::Acquire) {
             let pending_seek = {
@@ -515,7 +522,7 @@ impl StreamingHandle {
                     let src_channels = spec.channels().count().max(1);
                     audio_buf.copy_to_vec_interleaved(&mut scratch);
                     resampled.clear();
-                    resampler.push_interleaved(&scratch, src_channels, src_rate, &mut resampled);
+                    resampler.push_stereo(&scratch, src_channels, src_rate, &mut resampled);
 
                     if !resampled.is_empty()
                         && let Ok(mut guard) = self.state.lock()
@@ -538,103 +545,6 @@ impl StreamingHandle {
                 }
             }
         }
-    }
-}
-
-/// Stateful linear resampler converting arbitrary channel count & sample rate into 48kHz stereo.
-struct StereoResampler {
-    last_frame: Option<[f32; 2]>,
-    phase: f64,
-}
-
-impl StereoResampler {
-    fn new() -> Self {
-        Self {
-            last_frame: None,
-            phase: 0.0,
-        }
-    }
-
-    fn reset(&mut self) {
-        self.last_frame = None;
-        self.phase = 0.0;
-    }
-
-    fn push_interleaved(
-        &mut self,
-        input: &[f32],
-        src_channels: usize,
-        src_rate: u32,
-        out: &mut Vec<f32>,
-    ) {
-        if input.is_empty() || src_channels == 0 || src_rate == 0 {
-            return;
-        }
-        let in_frames = input.len() / src_channels;
-        if in_frames == 0 {
-            return;
-        }
-
-        if src_rate == TARGET_SAMPLE_RATE {
-            out.reserve(in_frames * TARGET_CHANNELS);
-            for frame_idx in 0..in_frames {
-                let [l, r] = read_stereo_frame(input, src_channels, frame_idx);
-                out.push(l);
-                out.push(r);
-            }
-            self.last_frame = Some(read_stereo_frame(input, src_channels, in_frames - 1));
-            self.phase = 0.0;
-            return;
-        }
-
-        let step = f64::from(src_rate) / f64::from(TARGET_SAMPLE_RATE);
-        let prev = self
-            .last_frame
-            .unwrap_or_else(|| read_stereo_frame(input, src_channels, 0));
-
-        // Phase is indexed over virtual sequence: [-1] = prev, [0..in_frames] = input
-        // We keep phase in [0.0, in_frames as f64) relative to current input start,
-        // where negative values interpolate between prev and frame 0.
-        let mut pos = self.phase - 1.0;
-        if self.last_frame.is_none() {
-            pos = 0.0;
-        }
-
-        let max_pos = (in_frames - 1) as f64;
-        while pos <= max_pos {
-            let (f0, f1, frac) = if pos < 0.0 {
-                let frac = (pos + 1.0) as f32;
-                (prev, read_stereo_frame(input, src_channels, 0), frac)
-            } else {
-                let idx = pos.floor() as usize;
-                let frac = (pos - idx as f64) as f32;
-                let a = read_stereo_frame(input, src_channels, idx);
-                let b = if idx + 1 < in_frames {
-                    read_stereo_frame(input, src_channels, idx + 1)
-                } else {
-                    a
-                };
-                (a, b, frac)
-            };
-
-            out.push(f0[0] + (f1[0] - f0[0]) * frac);
-            out.push(f0[1] + (f1[1] - f0[1]) * frac);
-            pos += step;
-        }
-
-        self.last_frame = Some(read_stereo_frame(input, src_channels, in_frames - 1));
-        self.phase = pos - max_pos;
-    }
-}
-
-#[inline]
-fn read_stereo_frame(input: &[f32], channels: usize, frame_idx: usize) -> [f32; 2] {
-    let base = frame_idx * channels;
-    if channels == 1 {
-        let s = input[base];
-        [s, s]
-    } else {
-        [input[base], input[base + 1]]
     }
 }
 
