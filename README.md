@@ -1,13 +1,32 @@
 # SoundCrate
 
-A local-first desktop soundboard built with Rust and [Slint](https://slint.dev). SoundCrate keeps
-your audio files where they are and stores its Crate metadata locally.
+A local-first desktop soundboard built in Rust with [egui](https://egui.rs). Your audio files stay
+where they are; SoundCrate keeps a small JSON **Crate** that points at them.
 
 [![CI](https://github.com/shohaull/soundcrate/actions/workflows/ci.yml/badge.svg)](https://github.com/shohaull/soundcrate/actions/workflows/ci.yml)
+
+## What it does
+
+- **Play** a **Sound** by double-clicking it, or select it and press Enter. Space pauses, Escape
+  stops.
+- **Add** files with the picker or by dropping them on the window; dropping a folder scans it for
+  audio.
+- **Search** by title or file name.
+- Strictly **monophonic** playback: triggering a **Sound** restarts it from the first sample.
+- Seek bar, output-device picker, master volume, and mute.
+- A **Sound** whose file disappears stays in the **Crate**, marked in red, with **Relocate** to
+  point it at a new file without losing its title, duration or categories.
+- WAV, MP3, OGG, FLAC and M4A decode through [Symphonia](https://github.com/pdeljanov/symphonia),
+  so no external FFmpeg install is needed.
+
+This is milestone 1: **Monitor**, i.e. local playback of triggered **Sounds**. The **Voice Mix**
+(live mic plus **Sound**), nested **Category** editing, per-**Sound** gain and global hotkeys come
+later. See [GLOSSARY.md](GLOSSARY.md) for the vocabulary and
+[docs/design-tokens.md](docs/design-tokens.md) for the visual system.
+
 ## Build and run
 
-SoundCrate needs a system audio output stack. On Linux that means the ALSA development headers so
-`cpal` can build its backend:
+`cpal` needs the system audio headers to build. On Linux that means ALSA:
 
 ```sh
 # Debian/Ubuntu
@@ -25,9 +44,28 @@ cargo build
 cargo run
 ```
 
-Playback uses [`cpal`](https://github.com/RustAudio/cpal) for device access and
-[`symphonia`](https://github.com/pdeljanov/symphonia) for decoding, so no external FFmpeg install is
-required.
+On Windows, build with the MSVC toolchain (`cargo run`); no extra system packages are required.
+
+## Project layout
+
+| Path | What lives there |
+| --- | --- |
+| `src/crate_store.rs` | The **Crate** domain model and JSON persistence. No UI or audio code. |
+| `src/audio/decoder.rs` | Symphonia probing and decoding. |
+| `src/audio/engine.rs` | The **Monitor** output engine on top of `cpal`. |
+| `src/audio/resampler.rs` | Sample-rate conversion for the output device. |
+| `src/library.rs` | The **Crate** plus filesystem operations (add, rename, relocate, remove). UI-free. |
+| `src/ui/` | The window: `theme.rs`, hand-drawn `widgets.rs`, and the layout in `mod.rs`. |
+
+## Tests
+
+```sh
+cargo test
+```
+
+Besides the domain and audio tests, the UI has headless tests that drive the real layout with
+synthetic pointer/keyboard events on a bare `egui::Context` — typing in search, selecting and
+deleting rows, the rename dialog, the volume slider, and the missing-file banner.
 
 ## Continuous integration and releases
 

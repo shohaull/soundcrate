@@ -42,7 +42,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          # Slint/winit windowing + ALSA headers required by cpal's Linux backend.
+          # egui/winit windowing + ALSA headers required by cpal's Linux backend.
           sudo apt-get install --yes \
             libasound2-dev \
             libegl1-mesa-dev libfontconfig1-dev libwayland-dev \

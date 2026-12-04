@@ -2,7 +2,7 @@
 
 SoundCrate publishes native GitHub Release archives from the `Release` workflow. The release
 artifacts are deliberately built on their native operating systems instead of being cross-compiled:
-the Slint/winit desktop stack and audio backends rely on platform-native linkers and system APIs.
+the egui/winit desktop stack and audio backends rely on platform-native linkers and system APIs.
 
 ## Supported release artifacts
 

@@ -56,31 +56,29 @@ Secondary text uses `--muted-foreground`. Disabled state is `opacity: 0.5`.
 
 ## Applying it to SoundCrate
 
-`oklch` is not available in Slint, so tokens are converted to the hex column above. Because the
-site is achromatic, the soundboard's playback/error states borrow the same discipline: the
-"playing" state uses `--primary` (near-white) rather than a green, and `--destructive` is the
-only hue, reserved for missing files and errors.
+`oklch` is not exposed by egui's `Color32`, so tokens are converted to the hex column above. Because
+the site is achromatic, the soundboard's playback/error states borrow the same discipline: the
+"playing" state uses `--primary` (near-white) rather than a green, and `--destructive` is the only
+hue, reserved for missing files and errors.
 
-### Slint-specific notes
+### egui notes
 
-- `--radius` is declared **only** in `:root` (`0`) and is not overridden by `.dark`, so every
-  derived radius (`--radius-sm` … `--radius-4xl`) computes to `0`. All `rounded-*` classes in the
-  components therefore render square. SoundCrate sets every radius token to `0` for the same look.
-- **Elevation is a ring, not a shadow.** Cards and dialogs use `ring-1 ring-foreground/10`, i.e. a
-  1px `--foreground` at 10% — visually identical to `--border`. Only floating chrome (toasts) uses
-  a real shadow: `0 12px 32px -12px rgb(0 0 0 / 55%)`.
-- **Focus is a 3px ring** at `--ring` 50%, offset inset. There is no other focus treatment.
-- Selected list rows use `bg-muted`; hover uses `bg-muted/60`. SoundCrate maps these to
-  `--accent` and a 60%-alpha accent respectively.
+- **Every radius is zero.** `Visuals` and each `WidgetVisuals` get `corner_radius = 0`, and the
+  hand-drawn widgets use `CornerRadius::ZERO`, matching the site's `--radius: 0`.
+- **Elevation is a ring, not a shadow.** Cards, panels and the rename dialog use a 1px border at
+  `--border`/`--border-strong`; `window_shadow` and `popup_shadow` are `Shadow::NONE`.
+- **Focus is a 1px `--ring` border** on the focused field; there is no other focus treatment.
+- Selected list rows use `--muted`; hovered rows use `--field`. Rows are full-bleed with a
+  bottom hairline, and the playing row gets a 2px near-white bar on its left edge.
 - Monospace is reserved for **numerals and metadata** (durations, file paths), never body text.
 
-## What actually shipped (`ui/theme.slint`)
+## What actually shipped (`src/ui/theme.rs`)
 
 The alpha borders are the one token that does **not** translate literally. `#ffffff1a` over
 `#191919` composites to `#303030`, which reads as a hard 1px divider rather than the site's
 hairline — the site gets away with it because layers are close in value and text sits far from
-borders. Slint also blends alpha colours less predictably across renderers, so the borders are
-pre-composited against the surface they sit on:
+borders. Pre-compositing also keeps the hairline identical on every surface, instead of being
+slightly lighter on `--card` than on `--background`:
 
 | Theme token | Value | Notes |
 | --- | --- | --- |
@@ -100,25 +98,25 @@ pre-composited against the surface they sit on:
 Control heights follow the site: `control-xs` 24px, `control-sm` 28px, `control-md` 32px,
 `control-lg` 36px. Every radius is `0`.
 
-### Slint-specific constraints found while building it
+### egui-specific decisions
 
-- **Stock widgets cannot be themed.** `Slider`, `ComboBox`, and `LineEdit` paint with the
-  platform widget style and ignore the theme entirely — a `LineEdit` inside a `#202020`
-  `Rectangle` still draws a light `#cecece` box over it. The seek bar, volume slider, device
-  dropdown, and text fields are therefore hand-drawn. Text input uses the raw `TextInput`
-  primitive, which does accept `color`/`font-family`/`selection-*`.
-- **`HorizontalLayout` inside a fixed-height `Rectangle` stretches its children** to the full
-  height and clips text. Wrap it in a `VerticalLayout` with padding so the row has an intrinsic
-  height.
-- **`pointer-event` carries no coordinates** — use the `TouchArea`'s live `mouse-x`/`mouse-y`.
-- **No imperative `for` in functions**; index-based lookup loops are not available either, so
-  values the UI needs are passed in as properties.
+- **Stock widgets are themed globally.** `install_style` sets `Visuals`, the per-widget
+  `WidgetVisuals`, `TextStyle`s and spacing, so `TextEdit`, `ComboBox`, scrollbars and tooltips
+  pick up the palette without per-widget overrides.
+- **The pieces that carry the design are hand-drawn.** `widgets.rs` paints the 32px square
+  buttons, the icon set (`Painter` primitives, no SVG assets or icon font), the 3px hairline
+  slider with its 8px square knob, and the 52px sound rows. That keeps geometry on the token grid
+  instead of egui's slightly different defaults.
+- **Fixed-height text fields need an exact rect.** `TextEdit` sizes itself from its galley, so the
+  search field and the rename input are placed into a pre-allocated rect with
+  `UiBuilder::max_rect` / `Ui::put`.
+- **Long text is elided with `TextWrapping { max_rows: 1, overflow_character: Some('…') }`**
+  rather than clipped, so titles and paths end cleanly.
 
 ### Fonts
 
-`ui/fonts/` holds static TTFs (see its README). Both families are variable fonts whose default
-instances are *not* the weights we want — Satoshi defaulted to Bold and Commit Mono to
-ExtraLight 320 — so they are instanced and renamed before being checked in. Slint loads them
-through `import "./fonts/Foo.ttf";` in `theme.slint` and refers to them by family name
-(`Satoshi`, `Commit Mono`). `font-family: "monospace"` and `"sans-serif"` fall back to
-whatever the OS provides and will not match the site.
+`assets/fonts/` holds static TTFs (see its README). Both families are variable fonts whose default
+instances are *not* the weights we want — Satoshi defaulted to Bold and Commit Mono to ExtraLight
+320 — so they are instanced and renamed before being checked in. `theme::install` embeds them with
+`include_bytes!` and registers the families `Satoshi`, `Satoshi Semibold` and `Commit Mono` at
+startup, keeping egui's built-in fallbacks behind them for non-Latin glyphs.
