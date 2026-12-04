@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "rust-skills": {
+      "commit": "0e94a9e517cb2539bfd30694f5d785f610c27374",
+      "computedHash": "eb4cf75480d31d48bd1ff4f4ac7d9eabe19b50e294d3166fc558b9d8adf526c4",
+      "skillPath": "SKILL.md",
+      "source": "leonardomso/rust-skills",
+      "sourceType": "github"
+    },
+    "slint": {
+      "commit": "c2991ef3275c01ff92e74e44fecd623ec6aca621",
+      "computedHash": "963937e48cb017008dfd9c153e26069e278a3ee7504e7958ef753fd48a5e6275",
+      "skillPath": "skills/slint/SKILL.md",
+      "source": "slint-ui/ai-plugins",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
