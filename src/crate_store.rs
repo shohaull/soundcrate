@@ -3,70 +3,49 @@
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 const DEFAULT_CATEGORY_ID: &str = "general";
-const DEFAULT_CATEGORY_NAME: &str = "General";
 const CURRENT_CRATE_VERSION: u32 = 1;
 
-/// Unique identifier for a **Sound** within a **Crate**.
+/// Identifier for a **Sound** or **Category** within a **Crate**.
+///
+/// Both kinds share one type: they are only ever compared against their own collection, and
+/// keeping two newtypes meant two constructors, two `Display` impls, and two ID allocators.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct SoundId(String);
+pub struct Id(String);
 
-impl SoundId {
-    #[must_use]
+impl Id {
     pub fn new(id: impl Into<String>) -> Self {
         Self(id.into())
     }
 
-    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-impl fmt::Display for SoundId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl std::fmt::Display for Id {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
 }
 
-/// Unique identifier for a **Category** within a **Crate**.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct CategoryId(String);
+/// Backwards-compatible aliases; the domain terms stay readable at call sites.
+pub type SoundId = Id;
+pub type CategoryId = Id;
 
-impl CategoryId {
-    #[must_use]
-    pub fn new(id: impl Into<String>) -> Self {
-        Self(id.into())
-    }
-
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for CategoryId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-/// Errors produced when mutating or persisting a **Crate**.
 #[derive(Debug, Error)]
 pub enum CrateError {
     #[error("sound not found: {0}")]
-    SoundNotFound(SoundId),
+    SoundNotFound(Id),
 
     #[error("category not found: {0}")]
-    CategoryNotFound(CategoryId),
+    CategoryNotFound(Id),
 
     #[error("cannot delete the default category")]
     CannotDeleteDefaultCategory,
@@ -90,23 +69,15 @@ pub enum CrateError {
 /// An entry in a **Crate** uniquely identified by its external audio file path.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sound {
-    pub id: SoundId,
+    pub id: Id,
     pub path: PathBuf,
     pub title: String,
     #[serde(default)]
     pub duration_ms: Option<u64>,
-    #[serde(default)]
-    pub gain_db: f32,
-    #[serde(default)]
-    pub lufs: Option<f32>,
-    #[serde(default)]
-    pub hotkey: Option<String>,
-    pub categories: Vec<CategoryId>,
+    pub categories: Vec<Id>,
 }
 
 impl Sound {
-    /// Returns true when the referenced audio file currently exists on disk.
-    #[must_use]
     pub fn exists_on_disk(&self) -> bool {
         self.path.is_file()
     }
@@ -115,10 +86,10 @@ impl Sound {
 /// A named, optionally nested grouping of **Sounds** inside a **Crate**.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Category {
-    pub id: CategoryId,
+    pub id: Id,
     pub name: String,
     #[serde(default)]
-    pub parent_id: Option<CategoryId>,
+    pub parent_id: Option<Id>,
 }
 
 /// Persisted user audio settings alongside the **Crate**.
@@ -130,10 +101,6 @@ pub struct CrateSettings {
     pub monitor_device: Option<String>,
 }
 
-fn default_master_volume() -> f32 {
-    0.85
-}
-
 impl Default for CrateSettings {
     fn default() -> Self {
         Self {
@@ -143,40 +110,36 @@ impl Default for CrateSettings {
     }
 }
 
+fn default_master_volume() -> f32 {
+    0.85
+}
+
 /// Result of attempting to add a file path to a **Crate**.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AddSoundOutcome {
-    Added(SoundId),
-    AlreadyExists(SoundId),
+    Added(Id),
+    AlreadyExists(Id),
 }
 
 /// The persistent collection of **Sounds** and **Categories** managed by SoundCrate.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Crate {
-    #[serde(default = "default_version")]
+    #[serde(default = "Crate::default_version")]
     pub version: u32,
     #[serde(default = "default_category_id")]
-    pub default_category_id: CategoryId,
+    pub default_category_id: Id,
     #[serde(default)]
     pub settings: CrateSettings,
     #[serde(default)]
     pub categories: Vec<Category>,
     #[serde(default)]
     pub sounds: Vec<Sound>,
-    #[serde(default = "default_next_seq")]
+    #[serde(default = "Crate::default_next_seq")]
     next_seq: u64,
 }
 
-fn default_version() -> u32 {
-    CURRENT_CRATE_VERSION
-}
-
-fn default_category_id() -> CategoryId {
-    CategoryId::new(DEFAULT_CATEGORY_ID)
-}
-
-fn default_next_seq() -> u64 {
-    1
+fn default_category_id() -> Id {
+    Id::new(DEFAULT_CATEGORY_ID)
 }
 
 impl Default for Crate {
@@ -187,7 +150,7 @@ impl Default for Crate {
             settings: CrateSettings::default(),
             categories: vec![Category {
                 id: default_category_id(),
-                name: DEFAULT_CATEGORY_NAME.to_owned(),
+                name: "General".to_owned(),
                 parent_id: None,
             }],
             sounds: Vec::new(),
@@ -197,6 +160,14 @@ impl Default for Crate {
 }
 
 impl Crate {
+    fn default_version() -> u32 {
+        CURRENT_CRATE_VERSION
+    }
+
+    fn default_next_seq() -> u64 {
+        1
+    }
+
     /// Ensures the default **Category** and non-empty **Category** invariants hold after load.
     pub fn normalize_invariants(&mut self) {
         if !self
@@ -208,15 +179,15 @@ impl Crate {
                 0,
                 Category {
                     id: self.default_category_id.clone(),
-                    name: DEFAULT_CATEGORY_NAME.to_owned(),
+                    name: "General".to_owned(),
                     parent_id: None,
                 },
             );
         }
 
-        let valid_ids: HashSet<&CategoryId> = self.categories.iter().map(|c| &c.id).collect();
+        let valid: HashSet<&Id> = self.categories.iter().map(|c| &c.id).collect();
         for sound in &mut self.sounds {
-            sound.categories.retain(|id| valid_ids.contains(id));
+            sound.categories.retain(|id| valid.contains(id));
             if sound.categories.is_empty() {
                 sound.categories.push(self.default_category_id.clone());
             }
@@ -224,21 +195,17 @@ impl Crate {
         self.settings.master_volume = self.settings.master_volume.clamp(0.0, 1.0);
     }
 
-    fn allocate_sound_id(&mut self) -> SoundId {
+    /// Allocates the next free ID with the given prefix (`snd_` / `cat_`).
+    fn allocate_id(&mut self, prefix: &str) -> Id {
+        let taken: Vec<Id> = if prefix == "snd_" {
+            self.sounds.iter().map(|s| s.id.clone()).collect()
+        } else {
+            self.categories.iter().map(|c| c.id.clone()).collect()
+        };
         loop {
-            let candidate = SoundId::new(format!("snd_{}", self.next_seq));
+            let candidate = Id::new(format!("{prefix}{}", self.next_seq));
             self.next_seq = self.next_seq.saturating_add(1);
-            if !self.sounds.iter().any(|s| s.id == candidate) {
-                return candidate;
-            }
-        }
-    }
-
-    fn allocate_category_id(&mut self) -> CategoryId {
-        loop {
-            let candidate = CategoryId::new(format!("cat_{}", self.next_seq));
-            self.next_seq = self.next_seq.saturating_add(1);
-            if !self.categories.iter().any(|c| c.id == candidate) {
+            if !taken.contains(&candidate) {
                 return candidate;
             }
         }
@@ -250,12 +217,11 @@ impl Crate {
     pub fn add_sound(
         &mut self,
         path: &Path,
-        title: Option<&str>,
         duration_ms: Option<u64>,
-        category_id: Option<&CategoryId>,
+        category_id: Option<&Id>,
     ) -> Result<AddSoundOutcome, CrateError> {
-        let normalized_path = normalize_path(path);
-        let target_cat = match category_id {
+        let normalized = normalize_path(path);
+        let target = match category_id {
             Some(id) => {
                 if !self.categories.iter().any(|c| &c.id == id) {
                     return Err(CrateError::CategoryNotFound(id.clone()));
@@ -268,63 +234,50 @@ impl Crate {
         if let Some(existing) = self
             .sounds
             .iter_mut()
-            .find(|s| paths_match(&s.path, &normalized_path))
+            .find(|s| paths_match(&s.path, &normalized))
         {
-            if !existing.categories.contains(&target_cat) {
-                existing.categories.push(target_cat);
+            if !existing.categories.contains(&target) {
+                existing.categories.push(target);
             }
-            if existing.duration_ms.is_none() {
-                existing.duration_ms = duration_ms;
-            }
+            existing.duration_ms = existing.duration_ms.or(duration_ms);
             return Ok(AddSoundOutcome::AlreadyExists(existing.id.clone()));
         }
 
-        let resolved_title = title
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| derive_title_from_path(&normalized_path));
-
-        let id = self.allocate_sound_id();
+        let id = self.allocate_id("snd_");
         self.sounds.push(Sound {
             id: id.clone(),
-            path: normalized_path,
-            title: resolved_title,
+            title: derive_title(&normalized),
+            path: normalized,
             duration_ms,
-            gain_db: 0.0,
-            lufs: None,
-            hotkey: None,
-            categories: vec![target_cat],
+            categories: vec![target],
         });
-
         Ok(AddSoundOutcome::Added(id))
     }
 
     /// Removes a **Sound** from the **Crate** without modifying the file on disk.
-    pub fn remove_sound(&mut self, id: &SoundId) -> Result<Sound, CrateError> {
-        let Some(pos) = self.sounds.iter().position(|s| &s.id == id) else {
-            return Err(CrateError::SoundNotFound(id.clone()));
-        };
+    pub fn remove_sound(&mut self, id: &Id) -> Result<Sound, CrateError> {
+        let pos = self
+            .sounds
+            .iter()
+            .position(|s| &s.id == id)
+            .ok_or_else(|| CrateError::SoundNotFound(id.clone()))?;
         Ok(self.sounds.remove(pos))
     }
 
     /// Renames a **Sound**'s display title.
-    pub fn rename_sound(&mut self, id: &SoundId, new_title: &str) -> Result<(), CrateError> {
+    pub fn rename_sound(&mut self, id: &Id, new_title: &str) -> Result<(), CrateError> {
         let trimmed = new_title.trim();
         if trimmed.is_empty() {
             return Err(CrateError::EmptyTitle);
         }
-        let Some(sound) = self.sounds.iter_mut().find(|s| &s.id == id) else {
-            return Err(CrateError::SoundNotFound(id.clone()));
-        };
-        sound.title = trimmed.to_owned();
+        self.find_sound_mut(id)?.title = trimmed.to_owned();
         Ok(())
     }
 
     /// Updates a **Sound**'s external file path (e.g. after relocating a missing file).
     pub fn relocate_sound(
         &mut self,
-        id: &SoundId,
+        id: &Id,
         new_path: &Path,
         new_duration_ms: Option<u64>,
     ) -> Result<(), CrateError> {
@@ -336,10 +289,7 @@ impl Crate {
         {
             return Err(CrateError::DuplicateSoundPath(normalized));
         }
-
-        let Some(sound) = self.sounds.iter_mut().find(|s| &s.id == id) else {
-            return Err(CrateError::SoundNotFound(id.clone()));
-        };
+        let sound = self.find_sound_mut(id)?;
         sound.path = normalized;
         if new_duration_ms.is_some() {
             sound.duration_ms = new_duration_ms;
@@ -351,8 +301,8 @@ impl Crate {
     pub fn create_category(
         &mut self,
         name: &str,
-        parent_id: Option<&CategoryId>,
-    ) -> Result<CategoryId, CrateError> {
+        parent_id: Option<&Id>,
+    ) -> Result<Id, CrateError> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return Err(CrateError::EmptyTitle);
@@ -363,7 +313,7 @@ impl Crate {
             return Err(CrateError::CategoryNotFound(pid.clone()));
         }
 
-        let id = self.allocate_category_id();
+        let id = self.allocate_id("cat_");
         self.categories.push(Category {
             id: id.clone(),
             name: trimmed.to_owned(),
@@ -374,7 +324,7 @@ impl Crate {
 
     /// Deletes a **Category** (cascading to child **Categories**) and prunes any **Sounds**
     /// left belonging to zero **Categories**.
-    pub fn delete_category(&mut self, id: &CategoryId) -> Result<Vec<SoundId>, CrateError> {
+    pub fn delete_category(&mut self, id: &Id) -> Result<Vec<Id>, CrateError> {
         if id == &self.default_category_id {
             return Err(CrateError::CannotDeleteDefaultCategory);
         }
@@ -382,68 +332,55 @@ impl Crate {
             return Err(CrateError::CategoryNotFound(id.clone()));
         }
 
-        let mut to_remove: HashSet<CategoryId> = HashSet::from([id.clone()]);
+        // Collect the subtree, repeating until no new children appear.
+        let mut doomed: HashSet<Id> = HashSet::from([id.clone()]);
         loop {
-            let mut added = false;
+            let before = doomed.len();
             for cat in &self.categories {
-                if let Some(pid) = &cat.parent_id
-                    && to_remove.contains(pid)
-                    && !to_remove.contains(&cat.id)
-                {
-                    to_remove.insert(cat.id.clone());
-                    added = true;
+                if cat.parent_id.as_ref().is_some_and(|p| doomed.contains(p)) {
+                    doomed.insert(cat.id.clone());
                 }
             }
-            if !added {
+            if doomed.len() == before {
                 break;
             }
         }
 
-        self.categories.retain(|c| !to_remove.contains(&c.id));
+        self.categories.retain(|c| !doomed.contains(&c.id));
 
-        let mut pruned_sounds = Vec::new();
+        let mut pruned = Vec::new();
         self.sounds.retain_mut(|sound| {
-            sound.categories.retain(|cid| !to_remove.contains(cid));
+            sound.categories.retain(|cid| !doomed.contains(cid));
             if sound.categories.is_empty() {
-                pruned_sounds.push(sound.id.clone());
+                pruned.push(sound.id.clone());
                 false
             } else {
                 true
             }
         });
-
-        Ok(pruned_sounds)
+        Ok(pruned)
     }
 
-    /// Finds a **Sound** by ID.
-    #[must_use]
-    pub fn find_sound(&self, id: &SoundId) -> Option<&Sound> {
+    pub fn find_sound(&self, id: &Id) -> Option<&Sound> {
         self.sounds.iter().find(|s| &s.id == id)
     }
 
-    /// Finds a mutable **Sound** by ID.
-    pub fn find_sound_mut(&mut self, id: &SoundId) -> Option<&mut Sound> {
-        self.sounds.iter_mut().find(|s| &s.id == id)
+    fn find_sound_mut(&mut self, id: &Id) -> Result<&mut Sound, CrateError> {
+        self.sounds
+            .iter_mut()
+            .find(|s| &s.id == id)
+            .ok_or_else(|| CrateError::SoundNotFound(id.clone()))
     }
 
     /// Returns **Sounds** matching an optional substring query and optional **Category** filter.
-    #[must_use]
-    pub fn filter_sounds(&self, query: &str, category_id: Option<&CategoryId>) -> Vec<&Sound> {
+    pub fn filter_sounds(&self, query: &str, category_id: Option<&Id>) -> Vec<&Sound> {
         let needle = query.trim().to_lowercase();
         self.sounds
             .iter()
+            .filter(|sound| category_id.is_none_or(|cid| sound.categories.contains(cid)))
             .filter(|sound| {
-                let in_category = match category_id {
-                    Some(cid) => sound.categories.contains(cid),
-                    None => true,
-                };
-                if !in_category {
-                    return false;
-                }
-                if needle.is_empty() {
-                    return true;
-                }
-                sound.title.to_lowercase().contains(&needle)
+                needle.is_empty()
+                    || sound.title.to_lowercase().contains(&needle)
                     || sound
                         .path
                         .file_name()
@@ -478,33 +415,25 @@ pub fn save_crate(path: &Path, krate: &Crate) -> Result<(), CrateError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-
-    let tmp_path = path.with_extension("json.tmp");
-    let json = serde_json::to_string_pretty(krate)?;
-    {
-        let mut file = fs::File::create(&tmp_path)?;
-        file.write_all(json.as_bytes())?;
-        file.sync_all()?;
-    }
-    fs::rename(&tmp_path, path)?;
+    let tmp = path.with_extension("json.tmp");
+    let mut file = fs::File::create(&tmp)?;
+    file.write_all(serde_json::to_string_pretty(krate)?.as_bytes())?;
+    file.sync_all()?;
+    fs::rename(&tmp, path)?;
     Ok(())
 }
 
 /// Formats milliseconds as `m:ss` (or `h:mm:ss` for >= 1 hour).
-#[must_use]
 pub fn format_duration_ms(ms: u64) -> String {
-    let total_secs = ms / 1000;
-    let hours = total_secs / 3600;
-    let mins = (total_secs % 3600) / 60;
-    let secs = total_secs % 60;
-    if hours > 0 {
-        format!("{hours}:{mins:02}:{secs:02}")
+    let (h, m, s) = (ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
     } else {
-        format!("{mins}:{secs:02}")
+        format!("{m}:{s:02}")
     }
 }
 
-fn derive_title_from_path(path: &Path) -> String {
+fn derive_title(path: &Path) -> String {
     path.file_stem()
         .and_then(|s| s.to_str())
         .map(str::trim)
@@ -528,7 +457,6 @@ fn paths_match(a: &Path, b: &Path) -> bool {
         a == b
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,15 +477,10 @@ mod tests {
         let memes = krate.create_category("Memes", None).unwrap();
 
         let first = krate
-            .add_sound(Path::new("/tmp/airhorn.mp3"), None, Some(1500), None)
+            .add_sound(Path::new("/tmp/airhorn.mp3"), Some(1500), None)
             .unwrap();
         let second = krate
-            .add_sound(
-                Path::new("/tmp/airhorn.mp3"),
-                None,
-                Some(1500),
-                Some(&memes),
-            )
+            .add_sound(Path::new("/tmp/airhorn.mp3"), Some(1500), Some(&memes))
             .unwrap();
 
         let id1 = match first {
@@ -578,12 +501,7 @@ mod tests {
         let other = krate.create_category("Music", None).unwrap();
 
         let orphan = match krate
-            .add_sound(
-                Path::new("/tmp/headshot.wav"),
-                None,
-                Some(900),
-                Some(&child),
-            )
+            .add_sound(Path::new("/tmp/headshot.wav"), Some(900), Some(&child))
             .unwrap()
         {
             AddSoundOutcome::Added(id) => id,
@@ -591,19 +509,14 @@ mod tests {
         };
 
         let shared = match krate
-            .add_sound(
-                Path::new("/tmp/victory.wav"),
-                None,
-                Some(2200),
-                Some(&child),
-            )
+            .add_sound(Path::new("/tmp/victory.wav"), Some(2200), Some(&child))
             .unwrap()
         {
             AddSoundOutcome::Added(id) => id,
             _ => unreachable!(),
         };
         krate
-            .add_sound(Path::new("/tmp/victory.wav"), None, None, Some(&other))
+            .add_sound(Path::new("/tmp/victory.wav"), None, Some(&other))
             .unwrap();
 
         let pruned = krate.delete_category(&parent).unwrap();
@@ -635,7 +548,7 @@ mod tests {
         krate.settings.master_volume = 0.6;
         krate.settings.monitor_device = Some("Headphones".to_owned());
         krate
-            .add_sound(Path::new("/tmp/ding.wav"), Some("Ding!"), Some(800), None)
+            .add_sound(Path::new("/tmp/ding.wav"), Some(800), None)
             .unwrap();
 
         save_crate(&path, &krate).unwrap();
@@ -649,14 +562,14 @@ mod tests {
     fn relocate_sound_rejects_duplicate_paths() {
         let mut krate = Crate::default();
         let a = match krate
-            .add_sound(Path::new("/tmp/a.wav"), None, None, None)
+            .add_sound(Path::new("/tmp/a.wav"), None, None)
             .unwrap()
         {
             AddSoundOutcome::Added(id) => id,
             _ => unreachable!(),
         };
         krate
-            .add_sound(Path::new("/tmp/b.wav"), None, None, None)
+            .add_sound(Path::new("/tmp/b.wav"), None, None)
             .unwrap();
 
         let err = krate
@@ -668,11 +581,16 @@ mod tests {
     #[test]
     fn filter_sounds_matches_title_and_filename_case_insensitively() {
         let mut krate = Crate::default();
+        let horn = match krate
+            .add_sound(Path::new("/tmp/sfx_horn.wav"), None, None)
+            .unwrap()
+        {
+            AddSoundOutcome::Added(id) => id,
+            _ => unreachable!(),
+        };
+        krate.rename_sound(&horn, "Airhorn").unwrap();
         krate
-            .add_sound(Path::new("/tmp/sfx_horn.wav"), Some("Airhorn"), None, None)
-            .unwrap();
-        krate
-            .add_sound(Path::new("/tmp/drum_roll.mp3"), Some("Snare"), None, None)
+            .add_sound(Path::new("/tmp/drum_roll.mp3"), None, None)
             .unwrap();
 
         assert_eq!(krate.filter_sounds("horn", None).len(), 1);
@@ -685,7 +603,7 @@ mod tests {
     fn normalize_invariants_repairs_missing_default_category_and_orphan_sounds() {
         let mut krate = Crate::default();
         let id = match krate
-            .add_sound(Path::new("/tmp/orphan.wav"), None, None, None)
+            .add_sound(Path::new("/tmp/orphan.wav"), None, None)
             .unwrap()
         {
             AddSoundOutcome::Added(id) => id,

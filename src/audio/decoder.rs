@@ -27,7 +27,6 @@ pub const TARGET_CHANNELS: usize = 2;
 
 const CACHE_MAX_DURATION_MS: u64 = 15_000;
 const CACHE_MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
-const CACHE_MAX_DECODED_FRAMES: usize = (TARGET_SAMPLE_RATE as usize) * 20;
 const CACHE_MEMORY_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 
 const STREAM_HIGH_WATER_FRAMES: usize = (TARGET_SAMPLE_RATE as usize) * 2;
@@ -190,18 +189,9 @@ pub fn prepare_audio(
             .is_some_and(|ms| ms <= CACHE_MAX_DURATION_MS);
 
     if should_cache {
-        match decode_entire_track(opened, CACHE_MAX_DECODED_FRAMES)? {
-            DecodeAllResult::Complete(clip) => {
-                let arc_clip = Arc::new(clip);
-                cache.insert(path.to_path_buf(), arc_clip.clone());
-                return Ok(PreparedAudio::Cached(arc_clip));
-            }
-            DecodeAllResult::ExceededFrameLimit => {
-                let reopened = open_format_and_track(path)?;
-                let stream = StreamingHandle::spawn(reopened);
-                return Ok(PreparedAudio::Streaming(stream));
-            }
-        }
+        let clip = Arc::new(decode_entire_track(opened)?);
+        cache.insert(path.to_path_buf(), clip.clone());
+        return Ok(PreparedAudio::Cached(clip));
     }
 
     let stream = StreamingHandle::spawn(opened);
@@ -282,15 +272,7 @@ fn open_format_and_track(path: &Path) -> Result<OpenedTrack, AudioDecodeError> {
     })
 }
 
-enum DecodeAllResult {
-    Complete(CachedClip),
-    ExceededFrameLimit,
-}
-
-fn decode_entire_track(
-    mut opened: OpenedTrack,
-    max_frames: usize,
-) -> Result<DecodeAllResult, AudioDecodeError> {
+fn decode_entire_track(mut opened: OpenedTrack) -> Result<CachedClip, AudioDecodeError> {
     let mut scratch: Vec<f32> = Vec::new();
     let mut output: Vec<f32> = Vec::new();
     let mut resampler = StereoResampler::new(TARGET_SAMPLE_RATE, TARGET_CHANNELS);
@@ -319,10 +301,6 @@ fn decode_entire_track(
                 let src_channels = spec.channels().count().max(1);
                 audio_buf.copy_to_vec_interleaved(&mut scratch);
                 resampler.push_stereo(&scratch, src_channels, src_rate, &mut output);
-
-                if output.len() / TARGET_CHANNELS > max_frames {
-                    return Ok(DecodeAllResult::ExceededFrameLimit);
-                }
             }
             Err(SymphoniaError::DecodeError(_)) => continue,
             Err(SymphoniaError::IoError(_)) => break,
@@ -336,10 +314,10 @@ fn decode_entire_track(
         (total_frames as u64).saturating_mul(1000) / u64::from(TARGET_SAMPLE_RATE)
     });
 
-    Ok(DecodeAllResult::Complete(CachedClip {
+    Ok(CachedClip {
         samples: Arc::from(output),
         duration_ms,
-    }))
+    })
 }
 
 /// Shared state between a background streaming decode thread and the real-time audio callback.
@@ -420,12 +398,12 @@ impl StreamingHandle {
     }
 
     #[must_use]
-    pub fn snapshot(&self) -> (u64, u64, Option<String>) {
+    pub fn snapshot(&self) -> (u64, u64) {
         let Ok(guard) = self.state.lock() else {
-            return (0, 0, None);
+            return (0, 0);
         };
         let pos_ms = guard.played_frames.saturating_mul(1000) / u64::from(TARGET_SAMPLE_RATE);
-        (pos_ms, guard.duration_ms, guard.error.clone())
+        (pos_ms, guard.duration_ms)
     }
 
     fn run_feeder(self: Arc<Self>, mut opened: OpenedTrack) {
@@ -661,8 +639,7 @@ mod tests {
         }
         assert!(post_seek_samples > 0, "expected samples after seek");
 
-        let (pos_ms, duration_ms, err) = stream.snapshot();
-        assert!(err.is_none(), "unexpected stream error: {err:?}");
+        let (pos_ms, duration_ms) = stream.snapshot();
         assert_eq!(duration_ms, 16_000);
         assert!(pos_ms >= 8_000);
 

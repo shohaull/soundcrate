@@ -32,9 +32,6 @@ use tracing::{info, warn};
 /// One chunk of interleaved stereo `f32` samples rendered per lock acquisition.
 const RENDER_CHUNK_SAMPLES: usize = 1024;
 
-/// Upper bound on the per-thread render buffer (~2 s of 48 kHz stereo audio).
-const MAX_SCRATCH_SAMPLES: usize = 48_000 * 2 * 2;
-
 #[derive(Debug, Error)]
 pub enum AudioEngineError {
     #[error("failed to initialize audio backend: {0}")]
@@ -175,39 +172,34 @@ impl EngineShared {
 
     /// Renders 48 kHz stereo PCM into `scratch`, then converts it into `out`.
     ///
-    /// `scratch` is the callback's reusable buffer so nothing is allocated per buffer. It is grown
-    /// in [`RENDER_CHUNK_SAMPLES`] steps by rendering straight into the tail, which avoids a
-    /// temporary per-chunk array on the audio thread's stack.
-    fn fill_output<T>(
-        &self,
-        scratch: &mut Vec<f32>,
-        out: &mut [T],
-        source_rate: u32,
-        channels: usize,
-    ) where
+    /// Both buffers belong to the callback's thread-local [`Callback`], so nothing is allocated
+    /// per buffer. Rendering grows `scratch` in [`RENDER_CHUNK_SAMPLES`] steps straight into the
+    /// tail, avoiding a temporary array on the audio thread's stack.
+    fn fill_output<T>(&self, cb: &mut Callback, out: &mut [T], rate: u32, channels: usize)
+    where
         T: Sample + FromSample<f32>,
     {
-        let needed = interleaved_len(out.len(), channels);
-        scratch.clear();
+        let needed = out.len();
+        cb.scratch.clear();
 
         // The UI thread may briefly hold this lock (e.g. while seeking). Rendering silence for one
         // buffer is preferable to blocking the audio thread.
-        match self.playback.try_lock() {
-            Ok(mut guard) => {
-                while scratch.len() < needed {
-                    let start = scratch.len();
-                    let end = (start + RENDER_CHUNK_SAMPLES).min(needed);
-                    scratch.resize(end, 0.0);
-                    guard.render_audio(&mut scratch[start..end]);
-                }
-            }
-            Err(_) => {
-                out.fill(T::from_sample(0.0f32));
-                return;
-            }
+        let Ok(mut guard) = self.playback.try_lock() else {
+            out.fill(T::from_sample(0.0f32));
+            return;
+        };
+        // `out` is a slice of interleaved frames; render enough stereo source frames to cover it.
+        let source_frames = needed.div_ceil(channels.max(1));
+        let source_samples = source_frames * TARGET_CHANNELS;
+        while cb.scratch.len() < source_samples {
+            let start = cb.scratch.len();
+            let end = (start + RENDER_CHUNK_SAMPLES).min(source_samples);
+            cb.scratch.resize(end, 0.0);
+            guard.render_audio(&mut cb.scratch[start..end]);
         }
+        drop(guard);
 
-        OutputConverter::convert(scratch, out, source_rate, channels);
+        cb.convert(out, rate, channels);
     }
 }
 
@@ -219,87 +211,50 @@ impl Drop for EngineShared {
     }
 }
 
-/// Buffer reused by the output callback to avoid allocating in the audio thread.
-struct CallbackBuffers {
+/// Per-audio-thread buffers: the stereo render target, the resampled output, and the resampler
+/// whose interpolation state must survive across callbacks.
+struct Callback {
+    scratch: Vec<f32>,
     converted: Vec<f32>,
-}
-
-impl CallbackBuffers {
-    fn new() -> Self {
-        Self {
-            converted: Vec::with_capacity(RENDER_CHUNK_SAMPLES * 4),
-        }
-    }
-}
-
-/// Converts 48 kHz stereo `f32` PCM into the device layout.
-///
-/// One converter lives in thread-local storage per audio thread, so the resampler's interpolation
-/// state survives across callbacks without allocating or sharing between threads.
-struct OutputConverter {
-    buffers: CallbackBuffers,
     resampler: StereoResampler,
     rate: u32,
     channels: usize,
 }
 
-impl OutputConverter {
-    fn new(rate: u32, channels: usize) -> Self {
+impl Callback {
+    fn new() -> Self {
         Self {
-            buffers: CallbackBuffers::new(),
-            resampler: StereoResampler::new(rate, channels),
-            rate,
-            channels,
+            scratch: Vec::with_capacity(RENDER_CHUNK_SAMPLES * 4),
+            converted: Vec::with_capacity(RENDER_CHUNK_SAMPLES * 4),
+            resampler: StereoResampler::new(TARGET_SAMPLE_RATE, TARGET_CHANNELS),
+            rate: TARGET_SAMPLE_RATE,
+            channels: TARGET_CHANNELS,
         }
     }
 
-    /// Converts `scratch` (48 kHz stereo) into `out` (device rate/channel layout).
-    fn convert<T>(scratch: &[f32], out: &mut [T], rate: u32, channels: usize)
+    /// Converts the rendered 48 kHz stereo PCM into the device layout.
+    fn convert<T>(&mut self, out: &mut [T], rate: u32, channels: usize)
     where
         T: Sample + FromSample<f32>,
     {
-        CONVERTER.with(|cell| {
-            let mut slot = cell.borrow_mut();
-            let converter = slot.get_or_insert_with(|| OutputConverter::new(rate, channels));
-            if converter.rate != rate || converter.channels != channels {
-                converter.rate = rate;
-                converter.channels = channels;
-                converter.resampler.reset_runtime(rate, channels);
-            }
-            converter.run(scratch, out);
-        });
-    }
+        if self.rate != rate || self.channels != channels {
+            self.rate = rate;
+            self.channels = channels;
+            self.resampler.reset_runtime(rate, channels);
+        }
 
-    fn run<T>(&mut self, scratch: &[f32], out: &mut [T])
-    where
-        T: Sample + FromSample<f32>,
-    {
-        let Self {
-            buffers, resampler, ..
-        } = self;
+        self.converted.clear();
+        self.resampler.push(&self.scratch, &mut self.converted);
 
-        buffers.converted.clear();
-        resampler.push(scratch, &mut buffers.converted);
-
-        for (dst, src) in out.iter_mut().zip(buffers.converted.iter()) {
+        for (dst, src) in out.iter_mut().zip(self.converted.iter()) {
             *dst = T::from_sample(*src);
         }
-        // A downsample can be one frame short on the very first buffer; pad rather than repeat
-        // stale samples from the previous callback.
-        if buffers.converted.len() < out.len() {
-            out[buffers.converted.len()..].fill(T::from_sample(0.0f32));
+        // A downsample can be one frame short on the first buffer; pad rather than repeat stale
+        // samples from the previous callback.
+        if self.converted.len() < out.len() {
+            out[self.converted.len()..].fill(T::from_sample(0.0f32));
         }
     }
-}
-
-thread_local! {
-    static CONVERTER: std::cell::RefCell<Option<OutputConverter>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[inline]
-fn interleaved_len(frames: usize, channels: usize) -> usize {
-    frames * channels.max(1)
 }
 
 /// Single-sound playback engine targeting a selectable **Monitor** output device.
@@ -346,12 +301,6 @@ impl AudioEngine {
     #[must_use]
     pub fn device_error(&self) -> Option<&str> {
         self.device_error.as_deref()
-    }
-
-    /// Returns the currently selected **Monitor** output device name, or `None` for system default.
-    #[must_use]
-    pub fn selected_device_name(&self) -> Option<&str> {
-        self.selected_device_name.as_deref()
     }
 
     /// Lists available playback devices on the current host.
@@ -444,23 +393,6 @@ impl AudioEngine {
         Ok(())
     }
 
-    pub fn pause(&self) {
-        if let Ok(mut guard) = self.lock_playback()
-            && guard.status == PlaybackStatus::Playing
-        {
-            guard.status = PlaybackStatus::Paused;
-        }
-    }
-
-    pub fn resume(&self) {
-        if let Ok(mut guard) = self.lock_playback()
-            && guard.status == PlaybackStatus::Paused
-            && guard.source.is_some()
-        {
-            guard.status = PlaybackStatus::Playing;
-        }
-    }
-
     pub fn toggle_pause(&self) {
         if let Ok(mut guard) = self.lock_playback() {
             match guard.status {
@@ -520,10 +452,7 @@ impl AudioEngine {
                 (*cursor_frame as u64).saturating_mul(1000) / u64::from(TARGET_SAMPLE_RATE),
                 clip.duration_ms,
             ),
-            Some(ActiveSource::Streaming(stream)) => {
-                let (pos, dur, _err) = stream.snapshot();
-                (pos, dur)
-            }
+            Some(ActiveSource::Streaming(stream)) => stream.snapshot(),
             None => (0, 0),
         };
 
@@ -687,14 +616,9 @@ where
         .build_output_stream(
             *config,
             move |out: &mut [T], _info: &cpal::OutputCallbackInfo| {
-                SCRATCH.with(|cell| {
-                    let mut scratch = cell.borrow_mut();
-                    shared.fill_output(&mut scratch, out, rate, channels);
-                    // A backend reporting an unusually large buffer should not pin that memory
-                    // forever after the device is reconfigured.
-                    if scratch.capacity() > MAX_SCRATCH_SAMPLES {
-                        scratch.shrink_to(MAX_SCRATCH_SAMPLES);
-                    }
+                CALLBACK.with(|cell| {
+                    let mut cb = cell.borrow_mut();
+                    shared.fill_output(cb.get_or_insert_with(Callback::new), out, rate, channels);
                 });
             },
             error_callback,
@@ -704,7 +628,7 @@ where
 }
 
 thread_local! {
-    /// Reusable render buffer for the audio callback on this thread.
-    static SCRATCH: std::cell::RefCell<Vec<f32>> =
-        std::cell::RefCell::new(Vec::with_capacity(RENDER_CHUNK_SAMPLES * 4));
+    /// Reusable render/conversion state for the audio callback on this thread.
+    static CALLBACK: std::cell::RefCell<Option<Callback>> =
+        const { std::cell::RefCell::new(None) };
 }

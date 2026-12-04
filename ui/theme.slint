@@ -1,43 +1,74 @@
-import { Palette } from "std-widgets.slint";
+// SoundCrate theme — dark only.
+//
+// Ported from ~/repos/website (shadcn-svelte "vega" preset, neutral base): achromatic palette,
+// square corners, compact controls. See docs/design-tokens.md for the source table.
+//
+// Fonts are imported here so every component that imports the theme gets them registered.
 
-export enum ThemePreference { system, light, dark }
+import "./fonts/Satoshi-Regular.ttf";
+import "./fonts/Satoshi-Semibold.ttf";
+import "./fonts/CommitMono-Regular.ttf";
+
+export enum PlaybackUiStatus { stopped, playing, paused }
 
 export global Theme {
-    in-out property <ThemePreference> preference: ThemePreference.system;
-    out property <bool> dark:
-        preference == ThemePreference.dark ? true
-        : preference == ThemePreference.light ? false
-        : Palette.color-scheme == ColorScheme.dark;
+    // ── Surfaces ───────────────────────────────────────────────────────────────
+    // The site stacks near-black layers: page (#191919) < card (#171717).
+    out property <color> background: #191919;
+    out property <color> card: #1b1b1b;
+    out property <color> muted: #262626;
+    out property <color> accent: #262626;
+    // Raised control fill, e.g. the search field.
+    out property <color> field: #202020;
 
-    // Surfaces
-    out property <color> bg: dark ? #12141a : #f5f6f8;
-    out property <color> surface: dark ? #191c24 : #ffffff;
-    out property <color> surface-elevated: dark ? #222631 : #eef0f4;
-    out property <color> row-hover: dark ? #242936 : #e9edf3;
-    out property <color> row-selected: dark ? #273248 : #dce7fb;
-    out property <color> row-playing: dark ? #1b312a : #dcf3ea;
-    out property <color> border: dark ? #2b303c : #d8dde6;
+    // ── Borders ────────────────────────────────────────────────────────────────
+    // The site's --border is `oklch(1 0 0 / 10%)`, i.e. white at 10% composited over the
+    // surface beneath. Slint blends alpha colours but the result is only legible if it stays
+    // subtle, so these are pre-composited against `background` / `card` instead.
+    out property <color> border: #2a2a2a;
+    out property <color> border-strong: #383838;
 
-    // Text
-    out property <color> text: dark ? #eef1f6 : #171a21;
-    out property <color> text-secondary: dark ? #9aa3b2 : #5d6675;
-    out property <color> text-muted: dark ? #6b7382 : #8a93a2;
+    // ── Text ───────────────────────────────────────────────────────────────────
+    out property <color> foreground: #fafafa;
+    out property <color> muted-foreground: #a1a1a1;
+    // The site's --primary is near-white; used for the "active/playing" state and primary buttons.
+    out property <color> primary: #e5e5e5;
+    out property <color> primary-foreground: #171717;
+    out property <color> ring: #737373;
 
-    // Accents & Status
-    out property <color> accent: dark ? #5b8cff : #2f66f5;
-    out property <color> accent-hover: dark ? #739eff : #2354d6;
-    out property <color> playing: dark ? #34d399 : #0f9d68;
-    out property <color> warning: dark ? #f59e0b : #d97706;
-    out property <color> warning-bg: dark ? #332512 : #fef3c7;
-    out property <color> danger: dark ? #f87171 : #dc2626;
-    out property <color> danger-bg: dark ? #35191c : #fee2e2;
+    // The only hue in the system, reserved for errors and missing files.
+    out property <color> destructive: #ff6467;
 
-    // Layout tokens (4px / 8px scale)
-    out property <length> space-xs: 4px;
-    out property <length> space-sm: 8px;
-    out property <length> space-md: 12px;
-    out property <length> space-lg: 16px;
-    out property <length> radius-sm: 6px;
-    out property <length> radius-md: 8px;
-    out property <length> radius-lg: 12px;
+    // ── Geometry ───────────────────────────────────────────────────────────────
+    // The site sets --radius: 0, so every control is square.
+    out property <length> radius: 0px;
+
+    // ── Spacing (Tailwind's 4px step) ──────────────────────────────────────────
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-5: 20px;
+    out property <length> space-6: 24px;
+
+    // ── Control heights (site: h-6 / h-7 / h-8 / h-9) ─────────────────────────
+    out property <length> control-xs: 24px;
+    out property <length> control-sm: 28px;
+    out property <length> control-md: 32px;
+    out property <length> control-lg: 36px;
+
+    // ── Type scale ─────────────────────────────────────────────────────────────
+    // Tailwind text-xs/sm/base/lg are 12/14/16/18px, but the site's dense UI reads smaller
+    // on desktop; these match the rendered sizes in its screenshots.
+    out property <length> text-xs: 11px;
+    out property <length> text-sm: 12px;
+    out property <length> text-base: 13px;
+    out property <length> text-lg: 15px;
+    out property <length> text-xl: 18px;
+
+    // ── Families ───────────────────────────────────────────────────────────────
+    out property <string> font-sans: "Satoshi";
+    out property <string> font-mono: "Commit Mono";
+
+    out property <duration> motion: 150ms;
 }

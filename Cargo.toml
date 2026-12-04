@@ -35,4 +35,10 @@ perf = { level = "warn", priority = -1 }
 
 [profile.release]
 codegen-units = 1
-lto = true
+lto = "thin"
+
+# Test binaries that link against the library reuse the `dev` profile artifacts, so a
+# `cargo clippy --all-targets` followed by `cargo test --all-targets` does not rebuild every
+# dependency a second time. This is what makes CI fast.
+[profile.test]
+inherits = "dev"
