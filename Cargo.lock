@@ -3166,8 +3166,6 @@ dependencies = [
 [[package]]
 name = "om-fork-ep-miniaudio-sys"
 version = "2.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b15275d28e354c1e3665940e8bd668817d6a6bafb6bdcb3860b49acf9358281f"
 dependencies = [
  "bitflags 2.13.2",
  "cc",
@@ -3177,8 +3175,6 @@ dependencies = [
 [[package]]
 name = "om-fork-miniaudio"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dec79816e1fe9db8c435cb3efac5cf470c4e7bde239ebcac22742412878aaeff"
 dependencies = [
  "bitflags 2.13.2",
  "om-fork-ep-miniaudio-sys",

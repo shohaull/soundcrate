@@ -26,6 +26,14 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 [build-dependencies]
 slint-build = "1.19.1"
 
+[patch.crates-io]
+# om-fork-miniaudio 0.12.2's pre-generated Windows bindings expose several C bitfields as
+# accessors. The upstream wrapper accessed them as fields, so Windows targets fail to compile.
+# This local mirror changes those accesses to call their generated accessors while retaining the
+# pre-generated Linux bindings required by WSL development (no libclang dependency).
+om-fork-miniaudio = { path = "vendor/miniaudio-rs/miniaudio" }
+om-fork-ep-miniaudio-sys = { path = "vendor/miniaudio-rs/miniaudio-sys" }
+
 [lints.clippy]
 correctness = { level = "deny", priority = -1 }
 suspicious = { level = "warn", priority = -1 }
